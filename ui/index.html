@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DriverLab · Анализ видео</title>
+<link rel="stylesheet" href="/ui/style.css"><link rel="icon" href="data:,">
+</head><body>
+<header><div class="wrap bar">
+<div class="brand"><svg viewBox="0 0 42 36" width="38" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M2 12V6q0-4 4-4h7M29 2h7q4 0 4 4v6M40 24v6q0 4-4 4h-7M13 34H6q-4 0-4-4v-6"/><path d="M5 18Q21-1 37 18Q21 37 5 18Z"/><circle cx="21" cy="18" r="5" fill="currentColor"/></svg>DriverLab</div>
+<span class="subtitle">Мониторинг водителя</span><span class="spacer"></span><span class="status" id="status">Локальный анализ</span>
+<button id="prefs"><svg viewBox="0 0 20 20"><path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg>Настройки</button></div></header>
+<main class="wrap">
+<section class="toolbar"><div><h1>Анализ видеопотока</h1><p id="subtitle">Выберите видеозапись или подключите камеру</p></div><div class="spacer"></div>
+<div class="actions">
+<select hidden id="examples" aria-label="Примеры DriverMVT"><option value="">Примеры</option><option value="4376">Взгляд и телефон</option><option value="492">Зевок и прищур</option><option value="4132">Ошибка на бутылке</option></select>
+<button id="choose"><svg viewBox="0 0 20 20"><path d="M2 12v5h16v-5M10 13V2M5 7l5-5 5 5"/></svg>Загрузить видео</button>
+<input hidden id="file" type="file" accept="video/mp4,video/webm,video/quicktime,.mov,.mkv,.avi">
+<button class="primary" id="camera"><svg viewBox="0 0 20 20"><rect x="1" y="5" width="12" height="10" rx="2"/><path d="m13 8 6-3v10l-6-3"/></svg>Камера</button>
+<button id="stop" class="danger" hidden>Остановить</button>
+</div></section>
+<p id="notice" role="status" hidden></p>
+<section class="welcome card" id="welcome" hidden>
+<svg viewBox="0 0 64 48" width="60" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="6" width="40" height="36" rx="6"/><path d="M43 19 61 10V38L43 29Z"/></svg>
+<h2>Перед началом анализа</h2>
+<p>Расположите камеру так, чтобы лицо и руки попадали в кадр. Для калибровки первые две секунды смотрите прямо. Если загружаете файл, выберите запись, которая начинается с такого фрагмента.</p>
+<p>Кадры обрабатываются на этом компьютере. Микрофон не используется.</p>
+</section>
+<div id="results" hidden>
+<div class="grid">
+<section class="card viewer">
+<div class="cardtop"><h2 id="name">Кадр</h2><span class="spacer"></span><span id="frame"></span></div>
+<div class="screen" id="screen"><img id="still" alt="" hidden><video muted playsinline id="movie" hidden></video><canvas id="boxes"></canvas>
+<span class="flag" id="flag" hidden></span><span class="tag" id="tag">ДЕМО</span></div>
+<div class="controls"><button id="play" aria-label="Воспроизвести">▶</button>
+<button id="prev" title="Предыдущий кадр" aria-label="Предыдущий кадр">❮</button><button id="next" title="Следующий кадр" aria-label="Следующий кадр">❯</button>
+<input id="seek" type="range" min="0" max="0" value="0" aria-label="Номер кадра"><span id="clock"></span></div></section>
+<section class="card gauges"><div class="cardtop"><h2>Показатели кадра</h2><span class="spacer"></span><span id="speed"></span></div>
+<div id="gauges"></div>
+<div class="eventread"><small>Время отвода · Б</small><span id="elapsed"></span><div class="meter"><div id="fill"></div></div><p id="target"></p></div>
+</section>
+</div>
+<section class="card timeline"><div class="cardtop"><h2>Временная шкала</h2><span class="spacer"></span><div class="key"><i></i>Признак <i></i>Пропуск</div></div>
+<div class="tracks"><div class="labels"><div>А · По голове</div><div>Б · По взгляду и голове</div><div>Телефон в зоне водителя</div><div>Сомкнутые веки</div><div>Открытый рот</div></div><canvas id="timeline" aria-label="Пять рядов наблюдений"></canvas></div>
+<p id="calibration"></p></section>
+<section class="card log"><div class="cardtop"><h2>Журнал эпизодов</h2><span class="spacer"></span><select id="filter" aria-label="Отбор эпизодов"><option value="long">От 0,15 с</option><option value="warn">Предупреждения</option><option value="all">Все эпизоды</option></select><button id="save">↓ CSV</button><button id="json">↓ JSON</button></div>
+<div class="scroll"><table><thead><tr><th>Признак</th><th>Начало</th><th>Конец</th><th>Учтено</th><th>Сигнал</th><th>В · Связь с телефоном</th><th>Граница</th></tr></thead><tbody id="events"></tbody></table></div></section>
+</div><footer>Исследовательский прототип · Для демонстрации на записях и в неподвижном автомобиле. Обработка выполняется на этом компьютере.</footer>
+</main>
+<dialog id="settings"><form id="form"><h2>Настройки анализа</h2>
+<p>Применяются при следующем запуске. Для повторного анализа заново выберите источник.</p>
+<label>Порог отвода взгляда, с<input type="number" step=".1" min=".2" max="10" required id="limit" value="2"></label>
+<label>Короткий возврат до, с<input type="number" step=".01" min="0" max="1" required id="bridge" value="0"></label>
+<p>При нуле каждый возврат завершает отвод. При объединении время взгляда вперёд исключается.</p>
+<label>Уверенность детектора телефона<input type="number" step=".01" min=".25" max="1" required id="confidence" value="0.25"></label>
+<label>Область водителя<select id="roi"><option value="">Весь кадр</option><option value="0,0,0.65,1">Слева</option><option value="0.35,0,1,1">Справа</option></select></label>
+<label>Держатель телефона<input id="holder" placeholder="Например 0.1,0.6,0.3,1"></label>
+<p>Левая, верхняя, правая и нижняя границы в долях кадра. Для демо используется весь кадр без держателя.</p>
+<label>Калибровка<select id="down"><option value="no">Вперёд · от 2 с</option><option value="yes">Вперёд, затем вниз</option></select></label>
+<p>Установите камеру неподвижно. Для камеры следуйте подсказкам на экране. Каждый этап длится от двух секунд, пока не наберётся пять подходящих кадров. В начале файла нужны две секунды взгляда вперёд и ещё две вниз, если выбраны оба направления. Используйте только на стоянке.</p>
+<div class="actions"><button type="button" class="cancel">Отмена</button><button class="primary">Сохранить</button></div>
+</form></dialog>
+<dialog id="camdlg"><h2>Выбор камеры</h2><p>Подключите телефон как веб-камеру в Windows или выберите обычную камеру. Разрешите браузеру доступ к видео. Микрофон не используется.</p>
+<video id="check" muted playsinline autoplay></video>
+<select id="devices" aria-label="Источник видеосигнала"></select>
+<p id="hint"></p><div class="actions"><button class="cancel">Закрыть</button><button class="primary" id="start" disabled>Начать анализ</button></div></dialog>
+<script src="/ui/app.js"></script></body></html>

@@ -1,0 +1,34 @@
+# Local development
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+.qa/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+*.pem
+*.key
+
+# Model weights, source videos and analysis outputs
+models/
+pilot/
+runs*/
+DriverMVT/
+*.onnx
+*.safetensors
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.y4m
+*.csv
+*.jsonl
+*.log
+*.docx
+*.pdf
