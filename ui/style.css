@@ -23,3 +23,18 @@ dialog{color:var(--ink);padding:24px;border:0;border-radius:16px;width:min(95vw,
 .welcome h2{font-size:21px}
 .welcome p{max-width:570px;margin:12px auto 0;font-size:16px;line-height:1.55}
 .welcome p:last-child{margin-top:22px;font-size:14px}
+.viewbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;color:#56575c;font-size:14px}
+.viewbar button{height:34px}
+.viewbar [aria-pressed=true]{color:white;background:#393a3e;border-color:#393a3e}
+#brief{display:none}
+.focus .log,.focus .timeline,.focus #gauges,.focus .gauges .cardtop{display:none}
+.focus .gauges{display:flex;flex-direction:column;justify-content:center;gap:20px}
+.focus #brief{display:block;font-size:clamp(28px,3vw,48px);font-weight:600;line-height:1.2;padding:22px}
+.focus #brief.warn{background:#ffdf99;color:#492900}
+dialog input[type=checkbox]{height:20px;width:20px;flex-shrink:0;accent-color:#393a3e}
+#summaries{max-height:48vh;overflow:auto;margin-bottom:20px}
+#summaries article{padding:12px 8px 12px 0;border-top:1px solid #dedee2;font-size:15px}
+#summaries small{display:block;line-height:1.6;margin:4px 0}
+#summaries .meter div{height:100%;background:#56575c}
+@media(max-width:850px){.bar{gap:8px;min-height:64px;height:auto;flex-wrap:wrap;padding:10px 0}.bar .status,.bar .subtitle{display:none}.bar button{padding:0 9px}.brand{font-size:19px}#method{flex-basis:100%}.viewbar .spacer{display:none}}
+@media(max-width:440px){.brand svg,.bar button svg{display:none}.bar{gap:4px}}

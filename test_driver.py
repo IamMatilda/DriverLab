@@ -47,7 +47,7 @@ class Checks(unittest.TestCase):
         for i in range(25):
             r=e.measure(dict(R,t=i*.1,phones=[dict(area='driver',box=[.2,.6,.4,.9])]))
             self.assertFalse(r['active'])
-            self.assertTrue(r['phone'])
+            self.assertEqual(r['phone'], i>=1)  # second matching frame confirms the phone
 
     def test_same_alert(self):
         for visible in (False,True):

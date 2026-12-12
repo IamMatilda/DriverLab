@@ -3,14 +3,72 @@ const $=id=>document.getElementById(id);
 const fmt=(x,n=2)=>x==null?'—':Number(x).toFixed(n).replace('.',',');
 const stamp=t=>fmt(t,3)+' с';
 const deg=x=>x==null?'—':fmt(x,1)+'°';
-const zones={forward:'Вперёд',down:'Вниз',side:'В сторону'};
+const zones={forward:'Вперёд',down:'Вниз',side:'В сторону',left:'Влево',right:'Вправо',panel:'На приборы',mirror:'В зеркало'};
 const labels={A:'А · Голова',B:'Б · Взгляд',mouth:'Раскрытие рта',eyes:'Закрытие глаз'};
 const stops={return:'Возврат',gap:'Пропуск',end:'Конец записи'};
 const reasons={eyes:'Не видны глаза',pose:'Неясная поза',multiple:'Несколько лиц',face:'Нет лица',scene:'Нет изображения',small:'Лицо мелкое'};
 let rows=[],events=[],mode='',pos=0,controller,ws,stream,player,objectURL,working=false,meta={},options={},refs={},prevImage=null;
 const movie=$('movie'),still=$('still'),timeline=$('timeline'),boxes=$('boxes');
+const instructions={forward:'Смотрите вперёд',down:'Смотрите вниз',left:'Посмотрите влево',right:'Посмотрите вправо',panel:'Посмотрите на приборы',mirror:'Посмотрите в салонное зеркало'};
+let sound,played=new Set();
+$('sound').onclick=async()=>{
+ const b=$('sound'),on=b.getAttribute('aria-pressed')!=='true';
+ if(on){
+  try{sound??=new AudioContext();await sound.resume()}catch{return notice('Браузер заблокировал звук.')}
+ }
+ b.setAttribute('aria-pressed',String(on));b.textContent=on?'Звук включён':'Звук выключен';
+};
+function warnOnce(alerts){
+ if(mode!=='camera'||!stream)return;
+ let fresh=false;
+ for(const a of alerts){
+  const key=a.kind+'/'+a.start;
+  if(!played.has(key)){fresh=true;played.add(key)}
+ }
+ if(!fresh||$('sound').getAttribute('aria-pressed')!=='true'||sound?.state!=='running')return;
+ const osc=sound.createOscillator(),gain=sound.createGain(),t=sound.currentTime;
+ osc.frequency.value=740;gain.gain.setValueAtTime(0,t);
+ gain.gain.linearRampToValueAtTime(.12,t+.02);gain.gain.linearRampToValueAtTime(0,t+.25);
+ osc.connect(gain).connect(sound.destination);osc.start(t);osc.stop(t+.26);
+}
+$('focus').onclick=()=>{
+ const on=document.body.classList.toggle('focus');
+ $('focus').setAttribute('aria-pressed',String(on));$('focus').textContent=on?'Все показатели':'Режим водителя';
+ overlay(rows[pos]);if(!on)chart();
+};
+const key='driverlab.sessions.v1';
+function historyList(){
+ try{const a=JSON.parse(localStorage.getItem(key));if(Array.isArray(a))return a}catch{}
+ return [];
+}
+function archive(){
+ if(mode==='demo'||!rows.length)return;
+ const valid=rows.filter(r=>!r.cal);
+ if(!valid.length)return;
+ const known=valid.filter(r=>r.b!=null&&r.b!=='side');
+ const n=known.filter(r=>['down','panel'].includes(r.b)).length;
+ const summary={at:Date.now(),mode,enhanced:options.enhanced,seconds:valid.at(-1).t-valid[0].t,
+   frames:valid.length,known:known.length,down:n,phone:valid.filter(r=>r.phone).length,
+   alerts:events.filter(e=>e.kind!=='A'&&e.alert!=null).length};
+ try{localStorage.setItem(key,JSON.stringify([summary,...historyList()].slice(0,20)))}catch{notice('Не удалось сохранить сводку в браузере.')}
+}
+function drawHistory(){
+ const list=historyList(),box=$('summaries');
+ box.textContent=list.length?'':'Завершённых сеансов пока нет.';
+ $('clearHistory').disabled=!list.length;
+ for(const r of list){
+  const el=document.createElement('article');
+  el.textContent=new Date(r.at).toLocaleString('ru-RU')+' · '+(r.mode==='camera'?'Камера':'Файл')+' · '+fmt(r.seconds,1)+' с';
+  const sub=document.createElement('small'),bar=document.createElement('div'),fill=document.createElement('div');
+  const percent=r.known?100*r.down/r.known:0;
+  sub.textContent=(r.enhanced?'С фильтрами':'Базовый режим')+' · Предупреждений '+r.alerts+' · Телефон в '+r.phone+' из '+r.frames+' кадров · Вниз '+(r.known?fmt(percent,1)+'% ('+r.down+' из '+r.known+')':'нет оценки');
+  bar.className='meter';fill.style.width=percent+'%';bar.append(fill);el.append(sub,bar);box.append(el)
+ }
+}
+$('history').onclick=()=>{drawHistory();$('records').showModal()};
+$('clearHistory').onclick=()=>{if(confirm('Удалить все сводки в этом браузере?')){localStorage.removeItem(key);drawHistory()}};
 function settings(){
- return {confidence:+$('confidence').value,limit:+$('limit').value,bridge:+$('bridge').value,roi:$('roi').value,holder:$('holder').value,down:$('down').value==='yes'};
+ return {extended:$('extended').checked,enhanced:$('enhanced').checked,confidence:+$('confidence').value,limit:+$('limit').value,bridge:+$('bridge').value,roi:$('roi').value,holder:$('holder').value,down:$('down').value==='yes'};
 }
 let saved=settings();
 function notice(text=''){$('notice').textContent=text;$('notice').hidden=!text}
@@ -25,7 +83,9 @@ function pause(){clearTimeout(player);player=0;$('play').textContent='▶'}
 function reset(kind,title){
  $('welcome').hidden=true;$('results').hidden=false;
  pause();closeVideo();notice();rows=[];events=[];meta={};refs={};pos=0;prevImage=null;
- options={...saved};mode=kind;state(true,'Подготовка…');
+ options={...saved};mode=kind;played.clear();$('sound').hidden=kind!=='camera';$('brief').textContent='Подготовка…';
+ $('method').textContent=options.enhanced?'Сглаживание и проверка телефона':'Базовый режим';
+ state(true,'Подготовка…');
  if(objectURL)URL.revokeObjectURL(objectURL);
  objectURL=null;movie.removeAttribute('src');movie.load();movie.hidden=true;still.hidden=true;
  $('tag').textContent=({camera:'КАМЕРА',file:'ФАЙЛ',demo:'ДЕМО'})[mode];
@@ -56,16 +116,22 @@ function overlay(r){
  }
  if(mode!=='demo'&&options.roi){ctx.setLineDash([5,4]);box(options.roi.split(',').map(Number),'#bcbcc2');ctx.setLineDash([])}
  if(r.face)box(r.face,'#f3f3f4',zones[r.b]||'Лицо');
- for(const p of r.phones)box(p.box,p.area==='driver'?'#ffcd70':'#c5c6cb','Телефон '+Math.round(p.score*100)+'%');
+ for(const p of r.confirmed||[])box(p.box,p.area==='driver'?'#ffcd70':'#c5c6cb','Телефон '+Math.round(p.score*100)+'%');
 }
 function chart(){
  const {ctx,w,h}=surface(timeline);if(!rows.length)return;
- const left=rows[0].t,dt=rows.length>1?(rows.at(-1).t-left)/(rows.length-1):.04;
+ if(document.body.classList.contains('focus'))return;
+ let first=0;
+ if(mode==='camera'){
+  first=rows.length-1;
+  while(first>0&&rows[first-1].t>=rows.at(-1).t-60)first--;
+ }
+ const left=rows[first].t,dt=rows.length>first+1?(rows.at(-1).t-left)/(rows.length-first-1):.04;
  const x=t=>(t-left)/(rows.at(-1).t+dt-left)*w;
  ctx.fillStyle='#efeff1';for(let j=0;j<5;j++)ctx.fillRect(0,j*24+5,w,14);
- rows.forEach((r,i)=>{
-  let start=x(r.t),end=x(rows[i+1]?.t??(r.t+dt));
-  const isDown=z=>z==null||z==='side'?null:z==='down';
+ rows.slice(first).forEach((r,i)=>{
+  let start=x(r.t),end=x(rows[first+i+1]?.t??(r.t+dt));
+  const isDown=z=>z==null||['side','left','right'].includes(z)?null:['down','panel'].includes(z);
   [isDown(r.a),isDown(r.b),r.view?r.phone:null,r.eye,r.mouth].forEach((v,j)=>{
    if(v===false)return;
    ctx.fillStyle=v?'#4c4d53':'#bdbec4';ctx.fillRect(start,24*j+5,Math.max(.7,end-start+.2),14);
@@ -82,7 +148,7 @@ function cameraProgress(r){
  title.textContent='Время отвода · Б';
  if(!p)return;
  const switched=p.stage!==r.cal;
- const prompt=p.stage==='down'?'Смотрите вниз':'Смотрите вперёд';
+ const prompt=instructions[p.stage];
  const count=switched&&p.stage?0:p.count;
  const seconds=switched&&p.stage?0:p.seconds;
  const percent=Math.min(1, count/p.required, seconds/2);
@@ -106,8 +172,10 @@ function show(index){
   movie.hidden=false;still.hidden=true;movie.currentTime=r.t+.0001;
  }
  $('clock').textContent=stamp(r.t);
- $('frame').textContent='Кадр '+r.i;$('speed').textContent=fmt(r.ms,0)+' мс';
+ $('frame').textContent='Кадр '+r.i;$('speed').textContent=(r.provider?r.provider+' · ':'')+fmt(r.ms,0)+' мс';
  const active=r.active.B;
+ if(options.extended&&mode==='camera'&&r.cal)$('method').textContent='Калибровка · '+(Object.keys(refs).length)+' из 6 направлений готовы';
+ else if(options.extended&&mode==='camera')$('method').textContent=options.enhanced?'Шесть направлений · Сглаживание и проверка телефона':'Шесть направлений · Без фильтров';
  const gu=$('gauges');gu.replaceChildren();
  function metric(label,value,extra,style=''){
   const el=document.createElement('div');el.className='reading';
@@ -115,20 +183,22 @@ function show(index){
    const item=document.createElement(tag);item.textContent=s;if(tag==='b')item.className=style;el.append(item)
   }gu.append(el)
  }
- metric('А · По голове',zones[r.a]||'Нет оценки','Наклон '+deg(r.head?.[1]),r.a==='down'?'warn':'');
- metric('Б · По взгляду и голове',zones[r.b]||'Нет оценки','Наклон взгляда '+deg(r.gaze?.[1]),r.b==='down'?'warn':'ok');
+ metric('А · По голове',zones[r.a]||'Нет оценки','Наклон '+deg(r.head?.[1]),['down','panel'].includes(r.a)?'warn':'');
+ metric('Б · По взгляду и голове',zones[r.b]||'Нет оценки','Наклон взгляда '+deg(r.gaze?.[1]),['down','panel'].includes(r.b)?'warn':'ok');
  metric('Поворот головы',deg(r.head?.[0]),'Взгляд '+deg(r.gaze?.[0]));
- let phone=r.phones.find(p=>p.area==='driver');
- metric('Телефон',r.view===false?'Нет оценки':phone?'Обнаружен':'Не найден',phone?'Уверенность '+fmt(phone.score):'В области водителя',phone?'warn':'');
+ let phone=(r.confirmed||[]).find(p=>p.area==='driver');
+ metric('Телефон',r.cal||r.view===false?'Нет оценки':phone?'Обнаружен':'Не найден',phone?'Уверенность '+fmt(phone.score):'В области водителя',phone?'warn':'');
  metric('Глаза',r.eye==null?'Нет оценки':r.eye?'Закрыты':'Открыты','EAR '+r.ear.map(v=>fmt(v)).join(' / '));
  metric('Рот',r.mouth==null?'Нет оценки':r.mouth?'Открыт':'Закрыт','MAR '+fmt(r.mar));
  $('elapsed').textContent=fmt(active?.observed||0)+' / '+fmt(options.limit,1)+' с';
  $('fill').style.width=Math.min(100,(active?.observed||0)*100/options.limit)+'%';
  $('target').textContent=active?'В · '+(active.target==='phone'?'Возможна связь с телефоном':'Цель неясна')+' · q = '+fmt(active.q):'В · '+(r.phone?'Телефон виден, связи с отводом нет':'Связь с телефоном не установлена');
  const alerts=Object.values(r.active).filter(e=>e.alert!=null&&e.kind!=='A');
- const flag=r.cal?(r.cal==='forward'?'Смотрите вперёд':'Смотрите вниз'):alerts.map(e=>({B:'Отвод взгляда',eyes:'Длительное закрытие глаз',mouth:'Возможный зевок'})[e.kind]).join(' · ')||reasons[r.reason];
+ const flag=r.cal?instructions[r.cal]:alerts.map(e=>({B:'Отвод взгляда',eyes:'Длительное закрытие глаз',mouth:'Возможный зевок'})[e.kind]).join(' · ')||reasons[r.reason];
  $('flag').textContent=flag||'';$('flag').hidden=!flag;
- cameraProgress(r);overlay(r);chart();
+ cameraProgress(r);warnOnce([...alerts,...r.events.filter(e=>e.alert!=null&&e.kind!=='A')]);
+ $('brief').textContent=$('flag').hidden?(zones[r.b]||'Нет оценки'):$('flag').textContent;
+ $('brief').classList.toggle('warn',!!alerts.length);overlay(r);chart();
 }
 function renderLog(){
  const el=$('events');el.replaceChildren();let visible=0;
@@ -149,14 +219,14 @@ function receive(r){
  if(r.error)throw Error(r.error);
  if(r.meta){meta=r.meta;if(meta.refs)refs=meta.refs;$('name').textContent=meta.name||$('name').textContent;return}
  events.push(...r.events);
- if(r.done){renderLog();return}
+ if(r.done){renderLog();archive();return}
  if(r.refs)refs=r.refs;
  rows.push(r);
  if(mode==='demo')return;
  if(mode==='camera'||rows.length%3===1||r.events.length){show(rows.length-1);if(r.events.length)renderLog()}
  $('status').textContent=r.cal?'Калибровка…':'Обработано '+rows.length+(meta.frames?' из '+meta.frames:'');
  if(mode==='camera'){
-  $('calibration').textContent=r.progress?.stage?'Камера работает. Для каждого направления нужно минимум 2 с и 5 подходящих кадров.':(options.down?'Калибровка по двум направлениям':'Калибровка по взгляду вперёд');
+  $('calibration').textContent=r.progress?.stage?'Камера работает. Для каждого направления нужно минимум 2 с и 5 подходящих кадров.':(options.extended?'Шесть направлений':options.down?'Калибровка по двум направлениям':'Калибровка по взгляду вперёд')+' · Последние 60 с';
   if(r.progress&&!r.progress.stage)$('status').textContent='Калибровка завершена';
   if(!r.cal&&rows.length>=5){
    const recent=rows.slice(-5);
@@ -188,7 +258,7 @@ async function load(kind,uid,file){
    $('calibration').textContent=uid==='4376'?'Калибровка по кадрам 278–286 и 287–338 этого же фрагмента. Демо показывает работу метода, независимая оценка требует других записей.':'Кадры 920–979 использованы для настройки. Признаки открытия рта и закрытия глаз регистрируются отдельно.';
    if(uid==='4132'){
     $('subtitle').textContent='DriverMVT  ·  Водитель 4  /  Проверка детектора на бутылке';
-    $('calibration').textContent='Оценка предмета без настройки зон взгляда. На кадре 1205 результат зависит от порога уверенности. Сравните 0,25 и 0,40. Для век использована общая опора EAR 0,30.';
+    $('calibration').textContent='Оценка предмета без настройки зон взгляда. Сравните кадр 1205 с фильтрами и без них при пороге 0,25. Для век использована общая опора EAR 0,30.';
    }
   }else if(movie.error)notice('Браузер не воспроизводит этот формат. Показаны опорные кадры с шагом 10. Для точного просмотра используйте MP4 с H.264.');
   $('calibration').textContent+=' Порог телефона '+fmt(options.confidence)+'.';
@@ -199,7 +269,7 @@ function save(kind){
  if(!rows.length)return;
  let body;
  if(kind==='json')body=JSON.stringify({name:$('name').textContent,mode,options,refs,events,rows:rows.map(({jpg,...r})=>r)},null,1);
- else body='\ufeff'+[['кадр','время_с','A','Б','поворот','наклон','взгляд_X','взгляд_Y','EAR_1','EAR_2','MAR','глаза_закрыты','рот_открыт','телефон','видимость_области','q','D30','обработка_мс','пропуск','калибровка'],...rows.map(r=>[r.i,r.t,r.a,r.b,r.head?.[0],r.head?.[1],r.gaze?.[0],r.gaze?.[1],...r.ear,r.mar,r.eye,r.mouth,r.phone,r.view,r.active.B?.q,r.d,r.ms,r.reason,r.cal])].map(a=>a.map(x=>typeof x==='number'?String(x).replace('.',','):x).join(';')).join('\r\n');
+ else body='\ufeff'+[['кадр','время_с','A','Б','поворот','наклон','взгляд_X','взгляд_Y','EAR_1','EAR_2','MAR','глаза_закрыты','рот_открыт','телефон','видимость_области','q','D30','обработка_мс','пропуск','калибровка','А_до_сглаживания','Б_до_сглаживания','рамки_до_проверки','режим'],...rows.map(r=>[r.i,r.t,r.a,r.b,r.head?.[0],r.head?.[1],r.gaze?.[0],r.gaze?.[1],...r.ear,r.mar,r.eye,r.mouth,r.phone,r.view,r.active.B?.q,r.d,r.ms,r.reason,r.cal,r.raw_a,r.raw_b,r.phones.length,r.provider])].map(a=>a.map(x=>typeof x==='number'?String(x).replace('.',','):x).join(';')).join('\r\n');
  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([body],{type:'application/'+kind}));link.download='DriverLab-'+Date.now()+'.'+kind;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 $('save').onclick=()=>save('csv');$('json').onclick=()=>save('json');
@@ -214,7 +284,7 @@ $('play').onclick=()=>{if(player)return pause();if(!rows.length)return;
 timeline.onclick=e=>{if(!working&&mode!=='camera'&&rows.length){pause();const t=rows[0].t+e.offsetX/timeline.clientWidth*(rows.at(-1).t-rows[0].t);show(rows.findIndex(r=>r.t>=t))}};
 still.onload=movie.onloadedmetadata=()=>overlay(rows[pos]);
 window.onresize=()=>{if(mode!=='camera'||stream)overlay(rows[pos]);chart()};
-$('prefs').onclick=()=>{$('confidence').value=saved.confidence;$('limit').value=saved.limit;$('bridge').value=saved.bridge;$('roi').value=saved.roi;$('holder').value=saved.holder;$('down').value=saved.down?'yes':'no';$('settings').showModal()};
+$('prefs').onclick=()=>{$('extended').checked=saved.extended;$('enhanced').checked=saved.enhanced;$('confidence').value=saved.confidence;$('limit').value=saved.limit;$('bridge').value=saved.bridge;$('roi').value=saved.roi;$('holder').value=saved.holder;$('down').value=saved.down?'yes':'no';$('settings').showModal()};
 $('form').onsubmit=e=>{e.preventDefault();const p=settings();if(p.holder){const v=p.holder.split(',').map(Number);if(v.length!==4||!v.every(x=>x>=0&&x<=1)||v[2]-v[0]<.03||v[3]-v[1]<.03)return alert('Укажите четыре координаты от 0 до 1 в порядке слева направо, сверху вниз.')}saved=p;$('settings').close()};
 document.querySelectorAll('.cancel').forEach(el=>el.onclick=()=>el.closest('dialog').close());
 
@@ -230,7 +300,7 @@ async function preview(deviceId){
   const sources=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
   const current=s.getVideoTracks()[0].getSettings().deviceId;
   $('devices').replaceChildren(...sources.map((d,i)=>new Option(d.label||'Камера '+(i+1),d.deviceId,false,d.deviceId===current)));
-  $('start').disabled=false;$('hint').textContent='Смотрите вперёд до завершения калибровки.'+(saved.down?' По подсказке переведите взгляд вниз.':'');
+  $('start').disabled=false;$('hint').textContent='Смотрите вперёд до завершения калибровки.'+(saved.extended?' Затем следуйте подсказкам для остальных пяти направлений.':saved.down?' По подсказке переведите взгляд вниз.':' Для более точного анализа выберите «Вперёд, затем вниз» в настройках.');
  }catch(e){if(id===camSerial){releasePreview();$('hint').textContent='Камера недоступна. Проверьте подключение и разрешения браузера.'}}
 }
 $('camera').onclick=()=>{pause();$('camdlg').showModal();preview()};
@@ -257,8 +327,8 @@ $('start').onclick=async()=>{
   },'image/jpeg',.88)
  }
  sock.onopen=()=>{sock.send(JSON.stringify(options));origin=performance.now();frame()};
- sock.onmessage=e=>{if(ws!==sock)return;try{let r=JSON.parse(e.data);if(!stream&&!r.done)return;receive(r);if(r.done){ended=true;sock.close()}else if(r.reason==='scene'){setTimeout(frame,90)}else frame()}catch(error){notice(error.message);sock.close()}};
- sock.onclose=()=>{if(sock!==ws)return;ws=null;closeVideo();surface(boxes);$('flag').hidden=true;$('calibration').textContent='Камера отключена.';state(false,'Камера отключена');renderLog();if(!ended&&$('notice').hidden)notice('Соединение с камерой прервано.')};
+ sock.onmessage=e=>{if(ws!==sock)return;try{let r=JSON.parse(e.data);if(!stream&&!r.done){if(!r.error)receive(r);return}receive(r);if(r.done){ended=true;sock.close()}else if(r.reason==='scene'){setTimeout(frame,90)}else frame()}catch(error){notice(error.message);sock.close()}};
+ sock.onclose=()=>{if(sock!==ws)return;ws=null;closeVideo();surface(boxes);$('sound').hidden=true;$('brief').textContent='Камера отключена';$('brief').classList.remove('warn');$('flag').hidden=true;$('calibration').textContent='Камера отключена.';state(false,'Камера отключена');renderLog();if(!ended&&$('notice').hidden)notice('Соединение с камерой прервано.')};
  s.getVideoTracks()[0].onended=()=>{if(ws===sock)$('stop').click()};
 };
 $('stop').onclick=()=>{if(mode==='camera'){closeVideo();surface(boxes);if(ws?.readyState===1)ws.send(new ArrayBuffer(0));else if(ws)ws.close();else state(false,'Камера отключена')}else controller?.abort()};

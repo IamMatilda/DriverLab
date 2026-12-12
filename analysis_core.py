@@ -22,12 +22,20 @@ def fit(rows):
     return dict(m=m,s=s,n=len(x))
 
 
-def zone(r, ref, dimensions):
+def zone(r, ref, dimensions, enhanced=True):
     if 'forward' not in ref or not r['head'] or (dimensions==4 and not r['gaze']):
         return None
     x = r['head'][:2]+(r['gaze'] or [])
     m = ref['forward']['m']
+    lateral=None
+    if enhanced and len(ref)<=2:
+        yaw=x[0]-m[0]
+        horizontal=yaw if dimensions==2 else .35*yaw+.65*(x[2]-m[2])
+        if abs(horizontal)>=22:
+            lateral='right' if horizontal>0 else 'left'
     if 'down' not in ref:
+        if lateral:
+            return lateral
         # Exploratory single-pose mode. No learned lower-zone centre.
         if abs(x[0]-m[0])>28 or (dimensions==4 and abs(x[2]-m[2])>32):
             return 'side'
@@ -38,7 +46,87 @@ def zone(r, ref, dimensions):
         d = sum(abs(x[j]-center['m'][j])/center['s'][j] for j in range(dimensions))/dimensions
         distances.append((d,label))
     (best,label),(second,_) = sorted(distances)[:2]
-    return label if best<=3 and second-best>=.12 else None
+    return label if best<=3 and second-best>=.12 else (lateral if best>3 else None)
+
+
+class StableZone:
+    """Causal short vote. Never carry a measurement across loss of eyes/pose."""
+    def __init__(self):
+        self.samples=deque(maxlen=5)
+        self.value=None
+
+    def update(self,t,label,available):
+        if not available or (self.samples and t-self.samples[-1][0]>.25):
+            self.samples.clear()
+            self.value=None
+        if not available:
+            return None
+        while self.samples and t-self.samples[0][0]>.14:
+            self.samples.popleft()
+        if not self.samples:
+            self.value=label
+        self.samples.append((t,label))
+        votes=[v for _,v in self.samples]
+        if len(votes)==1:
+            return self.value
+        if label!=self.value and votes.count(label)>len(votes)/2:
+            self.value=label
+        elif self.value not in votes:
+            self.value=None
+        return self.value
+
+
+def overlap(box,other):
+    a,b,c,d=box
+    x,y,u,v=other
+    intersection=max(0,min(c,u)-max(a,x))*max(0,min(d,v)-max(b,y))
+    area=(c-a)*(d-b)
+    return intersection/max(1e-8,area),intersection/max(1e-8,area+(u-x)*(v-y)-intersection)
+
+
+class PhoneFilter:
+    def __init__(self):
+        self.recent=deque(maxlen=5)
+        self.last_face=None
+
+    def apply(self,r):
+        t=r['t']
+        if r['face']:
+            self.last_face=(t,r['face'])
+        face=self.last_face[1] if self.last_face and t-self.last_face[0]<.25 else None
+        if not r['scene']:
+            self.recent.clear()
+        accepted=[]
+        candidates=[]
+        for obj in r['phones']:
+            box=obj['box']
+            x,y,a,b=box
+            score=obj.get('score',1.)
+            if not r['scene'] or obj['area']!='driver' or min(a-x,b-y)<.018:
+                continue
+            if face:
+                l,u,h,d=face
+                fraction,_=overlap(box,face)
+                # Eye, glasses, cheek and nose detections contained within a face.
+                # A vertical phone at the jaw can fit inside the padded face.
+                edge=x<=l+.1*(h-l) or a>=h-.1*(h-l)
+                ear_phone=(edge and b>=d-.1*(d-u) and b-y>=.32*(d-u)
+                           and b-y>1.3*(a-x)*r.get('aspect',640/510))
+                if not ear_phone and fraction>.8 and ((a-x)*(b-y)<.42*(h-l)*(d-u) or b-y<.43*(d-u)):
+                    continue
+                # Weak horizontal reflections and bottle-like boxes near the face.
+                if score<.4 and (a-x)*r.get('aspect',640/510)>1.65*(b-y) and (y+b)/2<d:
+                    continue
+            candidates.append(box)
+            if any(overlap(box,p['box'])[1]>.6 for p in accepted):
+                continue
+            hits=sum(any(overlap(box,old)[1]>=.3 for old in boxes)
+                     for when,boxes in self.recent if 0<t-when<=.32)
+            needed=1 if obj.get('hand') or score>=.5 else 2
+            if hits>=needed:
+                accepted.append(dict(obj,matches=hits+1))
+        self.recent.append((t,candidates))
+        return accepted
 
 
 class Track:
@@ -119,7 +207,10 @@ class Track:
 
 
 class Engine:
-    def __init__(self,ref=None,limit=2.,bridge=0.):
+    def __init__(self,ref=None,limit=2.,bridge=0.,enhanced=True):
+        self.enhanced=enhanced
+        self.filters=[StableZone(),StableZone()]
+        self.detector=PhoneFilter()
         self.ref=ref or {}
         self.tracks={'A':Track('A',limit,bridge),'B':Track('B',limit,bridge),
                      'eyes':Track('eyes',.8),'mouth':Track('mouth',1.5)}
@@ -159,20 +250,36 @@ class Engine:
         if mar is None: self.mouth=None
         elif mar>.65: self.mouth=True
         elif mar<.52: self.mouth=False
-        za=zone(r,self.ref,2)
-        zb=zone(r,self.ref,4) if self.eyes is False else None
-        phone=[p for p in r['phones'] if p['area']=='driver']
+        raw_a=za=zone(r,self.ref,2,self.enhanced)
+        candidate=zone(r,self.ref,4,self.enhanced)
+        gaze_ok=self.eyes is False
+        # The lower lid gap during a calibrated downward glance can be normal.
+        # Keep the independent eyelid state unknown; never override closed eyes.
+        lower_zone=candidate if candidate is not None else self.filters[1].value
+        if (self.enhanced and self.eyes is None and lower_zone in ('down','panel')
+                and None not in r['ear'] and min(base)>=.1):
+            lower=self.ref[lower_zone]['m'][4:] if lower_zone in self.ref else []
+            if lower and min(lower)>=.1:
+                gaze_ok=(max(a/b for a,b in zip(r['ear'],base))>=.60 and
+                         min(a/b for a,b in zip(r['ear'],lower))>.76)
+        raw_b=zb=candidate if gaze_ok else None
+        if self.enhanced:
+            za=self.filters[0].update(t,za,bool(r['head']))
+            zb=self.filters[1].update(t,zb,bool(r['head'] and r['gaze'] and gaze_ok))
+            phone=self.detector.apply(r)
+        else:
+            phone=[p for p in r['phones'] if p['area']=='driver']
         view=r['scene'] and not any(p['area']=='ambiguous' for p in r['phones'])
         below=bool(r['face'] and any(sum(p['box'][1::2])/2>r['face'][3] for p in phone))
-        flags={k:(z=='down' if z in ('down','forward') else None) for k,z in [('A',za),('B',zb)]}
+        flags={k:(z in ('down','panel') if z in ('down','panel','forward','mirror') else None) for k,z in [('A',za),('B',zb)]}
         flags.update(eyes=self.eyes,mouth=self.mouth)
         events=[]
         for k,track in self.tracks.items():
-            measured=k=='B' and view
+            measured=k=='B' and view and zb!='panel'
             e=track.step(t,flags[k],measured,bool(phone),below,mar or 0,gap)
             if e: events.append(e)
         active={k:tr.describe(tr.active) for k,tr in self.tracks.items() if tr.active}
-        return dict(a=za,b=zb,eye=self.eyes,mouth=self.mouth,d=fraction,valid=valid,
+        return dict(a=za,b=zb,raw_a=raw_a,raw_b=raw_b,confirmed=phone,eye=self.eyes,mouth=self.mouth,d=fraction,valid=valid,
                     phone=bool(phone),view=view,below=below,active=active,events=events)
 
     def finish(self):

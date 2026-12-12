@@ -37,7 +37,7 @@ def export():
 def comparison():
     rr=records('4376')
     sub=lambda a,b:[r for r in rr if a<=r['i']<b]
-    engine=Engine({'forward':fit(sub(278,287)),'down':fit(sub(287,339))})
+    engine=Engine({'forward':fit(sub(278,287)),'down':fit(sub(287,339))},enhanced=False)
     for r in rr:r.update(engine.measure(r))
     with (P/'gaze.csv').open('w',encoding='utf-8-sig',newline='') as f:
         out=csv.writer(f,delimiter=';')

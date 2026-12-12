@@ -1,4 +1,4 @@
-"""One local CPU worker. No camera access on startup. No persistent uploads."""
+"""One local inference worker. No camera access on startup. No persistent uploads."""
 import asyncio
 import base64
 import json
@@ -73,7 +73,7 @@ def observe(rgb,i,t,roi,holder):
     with lock:
         started=time.perf_counter()
         row=app.state.detector.measure(rgb,roi,holder)
-        return dict(i=i,t=t,ms=round(1000*(time.perf_counter()-started),2),**row)
+        return dict(i=i,t=t,provider=app.state.detector.provider,ms=round(1000*(time.perf_counter()-started),2),**row)
 
 
 def preview(rgb):
@@ -87,11 +87,11 @@ def calibration(rows, intervals):
     return {k:fit([r for r in rows if a<=r['i']<b]) for k,(a,b) in zip(['forward','down'],intervals)}
 
 
-def demo(uid,limit,bridge,confidence):
+def demo(uid,limit,bridge,confidence,enhanced=True):
     rows=json.loads((OUT/(uid+'.json')).read_text())
     if uid=='4132':rows=[r for r in rows if r['i']>=1135]
     refs=calibration(rows,DEMOS[uid])
-    engine=Engine(refs,limit,bridge)
+    engine=Engine(refs,limit,bridge,enhanced)
     frames={r['i']:r for r in rows}
     name=next(r[2] for r in table('catalog.csv') if r[0]==uid)
     with av.open(str(next(DATA.rglob(name)))) as video:
@@ -104,7 +104,7 @@ def demo(uid,limit,bridge,confidence):
             rgb=frame.to_ndarray(format='rgb24')
             # Exclude the telemetry strip from the demonstration only.
             rgb[478:]=[30,30,32]
-            yield encode(dict(**r,**engine.measure(r),jpg=preview(rgb)))
+            yield encode(dict(**r,**engine.measure(r),provider='Демо',jpg=preview(rgb)))
             if i==rows[-1]['i']:break
     yield encode(dict(done=True,events=engine.finish()))
 
@@ -130,19 +130,21 @@ def available_examples():
 
 
 @app.get('/demo/{uid}')
-def example(uid:str,limit:float=Query(2,ge=.2,le=10),bridge:float=Query(0,ge=0,le=1),confidence:float=Query(.25,ge=.25,le=1)):
+def example(uid:str,limit:float=Query(2,ge=.2,le=10),bridge:float=Query(0,ge=0,le=1),confidence:float=Query(.25,ge=.25,le=1),enhanced:bool=True):
     if uid not in available_examples(): raise HTTPException(404,'Запись для примера не найдена.')
-    return StreamingResponse(protect(demo(uid,limit,bridge,confidence)),media_type='application/x-ndjson')
+    return StreamingResponse(protect(demo(uid,limit,bridge,confidence,enhanced)),media_type='application/x-ndjson')
 
 
 class Stream:
-    def __init__(self, limit, bridge, down=False, *, live=False):
-        self.engine = Engine({}, limit, bridge)
+    def __init__(self, limit, bridge, down=False, *, live=False, extended=False, enhanced=True):
+        self.engine = Engine({}, limit, bridge, enhanced)
+        self.sequence = ['forward','down','left','right','panel','mirror'] if extended and live else (['forward','down'] if down else ['forward'])
+        self.settle_until = 0.
         self.stage = 'forward'
         self.live = live
         self.started = None
         self.buffer = deque(maxlen=120 if live else None)
-        self.down = down
+
 
     def process(self, r):
         if not self.stage:
@@ -154,7 +156,7 @@ class Stream:
         # Keep collecting valid observations without extending file windows.
         if self.live and self.buffer and r['t'] - self.buffer[-1]['t'] > 5:
             self.buffer.clear()
-        if usable or not self.live:
+        if (usable and r['t']>=self.settle_until) or not self.live:
             if not self.buffer:
                 self.started = r['t']
             self.buffer.append(r)
@@ -163,17 +165,20 @@ class Stream:
         if duration >= 2 and (not self.live or (usable and count >= MIN_CALIBRATION_FRAMES)):
             self.engine.ref[state] = fit(self.buffer)
             self.buffer.clear()
-            self.stage = 'down' if self.down and state == 'forward' else None
+            self.sequence.pop(0)
+            self.stage = self.sequence[0] if self.sequence else None
+            if self.live:
+                self.settle_until = r['t'] + .55
 
-        result = dict(**r, cal=state, refs=self.engine.ref.copy(), events=[], active={})
+        result = dict(**r, confirmed=[], cal=state, refs=self.engine.ref.copy(), events=[], active={})
         if self.live:
             result['progress'] = dict(count=count, required=MIN_CALIBRATION_FRAMES,
                                       seconds=duration, usable=usable, stage=self.stage)
         return result
 
 
-def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25):
-    stream=Stream(limit,bridge,down)
+def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True):
+    stream=Stream(limit,bridge,down,enhanced=enhanced)
     with tmp, av.open(tmp,mode='r',options={'protocol_whitelist':'pipe','format_whitelist':'mov,matroska,webm,avi'}) as video:
         if not video.streams.video: raise ValueError('В файле нет видеодорожки.')
         track=video.streams.video[0]
@@ -201,7 +206,7 @@ def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25):
 
 @app.post('/file')
 async def upload(request:Request,limit:float=Query(2,ge=.2,le=10),bridge:float=Query(0,ge=0,le=1),confidence:float=Query(.25,ge=.25,le=1),
-                 roi:str='',holder:str='',down:bool=False):
+                 roi:str='',holder:str='',down:bool=False,enhanced:bool=True):
     if request.headers.get('content-type')!='application/octet-stream':raise HTTPException(415)
     tmp=tempfile.SpooledTemporaryFile(max_size=12*1024**2)
     try:
@@ -209,7 +214,7 @@ async def upload(request:Request,limit:float=Query(2,ge=.2,le=10),bridge:float=Q
             if tmp.tell()+len(part)>1024**3: raise HTTPException(413,'Выберите файл меньше 1 ГБ.')
             tmp.write(part)
         tmp.seek(0)
-        iterator=analyze_file(tmp,limit,bridge,crop_config(roi),crop_config(holder) if holder else None,down,confidence)
+        iterator=analyze_file(tmp,limit,bridge,crop_config(roi),crop_config(holder) if holder else None,down,confidence,enhanced)
         return StreamingResponse(protect(iterator),media_type='application/x-ndjson')
     except BaseException:
         tmp.close()
@@ -230,7 +235,7 @@ async def camera(ws:WebSocket):
         if not .25<=confidence<=1:raise ValueError('Некорректная уверенность')
         roi=crop_config(opts['roi'])
         holder=crop_config(opts['holder']) if opts['holder'] else None
-        stream=Stream(limit,bridge,opts['down'],live=True)
+        stream=Stream(limit,bridge,opts['down'],live=True,extended=bool(opts.get('extended')),enhanced=bool(opts.get('enhanced',True)))
         i=0
         ts=-1
         while True:

@@ -81,7 +81,7 @@ def visible(img, p):
     return bool(patch.std()>6 and (patch>246).mean()<.5 and (patch<6).mean()<.75)
 
 
-def create_mesh():
+def create_mesh(hands=False):
     # The Windows native library cannot open non-ASCII resource filenames.
     import os
     from mediapipe.python import solution_base
@@ -92,6 +92,8 @@ def create_mesh():
         if ctypes.windll.kernel32.GetShortPathNameW(original,buf,len(buf)):
             solution_base.__file__ = buf.value
     try:
+        if hands:
+            return mp.solutions.hands.Hands(static_image_mode=True, max_num_hands=2, model_complexity=1, min_detection_confidence=.45)
         return mp.solutions.face_mesh.FaceMesh(static_image_mode=True, max_num_faces=3,
                                                min_detection_confidence=.5)
     finally:
@@ -102,8 +104,11 @@ class Vision:
     def __init__(self, models):
         self.gaze,self.yolo = models
         self.mesh = create_mesh()
+        self.hands = create_mesh(hands=True)
+        self.provider = "DirectML" if all("DmlExecutionProvider" in m.get_providers() for m in models) else "CPU"
     def close(self):
         self.mesh.close()
+        self.hands.close()
 
     def measure(self,rgb,roi=(0,0,1,1),holder=None):
         h,w = rgb.shape[:2]
@@ -112,7 +117,15 @@ class Vision:
         area = gray[y:b,x:a]
         usable = bool(area.size and area.std()>9 and (area>245).mean()<.75)
         boxes = phones(self.yolo,rgb,roi,holder) if usable else []
-        r = dict(face=None,ear=[None,None],mar=None,head=None,gaze=None,
+        if boxes:
+            # Hand context is optional: phone use may occlude fingertips or the palm.
+            hands = self.hands.process(rgb).multi_hand_landmarks or []
+            for box in boxes:
+                x1,y1,x2,y2 = box['box']
+                pad=max(x2-x1,y2-y1)*.18
+                box['hand']=any(sum(x1-pad<=p.x<=x2+pad and y1-pad<=p.y<=y2+pad
+                                     for p in hand.landmark)>=3 for hand in hands)
+        r = dict(aspect=w/h,face=None,ear=[None,None],mar=None,head=None,gaze=None,
                  phones=boxes,scene=usable,reason='scene')
         if not usable:
             return r

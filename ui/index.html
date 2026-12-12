@@ -7,6 +7,7 @@
 <header><div class="wrap bar">
 <div class="brand"><svg viewBox="0 0 42 36" width="38" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M2 12V6q0-4 4-4h7M29 2h7q4 0 4 4v6M40 24v6q0 4-4 4h-7M13 34H6q-4 0-4-4v-6"/><path d="M5 18Q21-1 37 18Q21 37 5 18Z"/><circle cx="21" cy="18" r="5" fill="currentColor"/></svg>DriverLab</div>
 <span class="subtitle">Мониторинг водителя</span><span class="spacer"></span><span class="status" id="status">Локальный анализ</span>
+<button id="history">История</button>
 <button id="prefs"><svg viewBox="0 0 20 20"><path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg>Настройки</button></div></header>
 <main class="wrap">
 <section class="toolbar"><div><h1>Анализ видеопотока</h1><p id="subtitle">Выберите видеозапись или подключите камеру</p></div><div class="spacer"></div>
@@ -25,6 +26,7 @@
 <p>Кадры обрабатываются на этом компьютере. Микрофон не используется.</p>
 </section>
 <div id="results" hidden>
+<div class="viewbar"><span id="method"></span><span class="spacer"></span><button id="sound" hidden aria-pressed="false">Звук выключен</button><button id="focus" aria-pressed="false">Режим водителя</button></div>
 <div class="grid">
 <section class="card viewer">
 <div class="cardtop"><h2 id="name">Кадр</h2><span class="spacer"></span><span id="frame"></span></div>
@@ -34,7 +36,7 @@
 <button id="prev" title="Предыдущий кадр" aria-label="Предыдущий кадр">❮</button><button id="next" title="Следующий кадр" aria-label="Следующий кадр">❯</button>
 <input id="seek" type="range" min="0" max="0" value="0" aria-label="Номер кадра"><span id="clock"></span></div></section>
 <section class="card gauges"><div class="cardtop"><h2>Показатели кадра</h2><span class="spacer"></span><span id="speed"></span></div>
-<div id="gauges"></div>
+<div id="brief" aria-live="polite"></div><div id="gauges"></div>
 <div class="eventread"><small>Время отвода · Б</small><span id="elapsed"></span><div class="meter"><div id="fill"></div></div><p id="target"></p></div>
 </section>
 </div>
@@ -54,10 +56,15 @@
 <label>Область водителя<select id="roi"><option value="">Весь кадр</option><option value="0,0,0.65,1">Слева</option><option value="0.35,0,1,1">Справа</option></select></label>
 <label>Держатель телефона<input id="holder" placeholder="Например 0.1,0.6,0.3,1"></label>
 <p>Левая, верхняя, правая и нижняя границы в долях кадра. Для демо используется весь кадр без держателя.</p>
+<label>Сглаживание взгляда и проверка телефона<input type="checkbox" id="enhanced" checked></label>
 <label>Калибровка<select id="down"><option value="no">Вперёд · от 2 с</option><option value="yes">Вперёд, затем вниз</option></select></label>
+<label>Шесть направлений для камеры<input type="checkbox" id="extended"></label>
+<p>В этом режиме камера по очереди запомнит взгляд вперёд, вниз, влево, вправо, на приборы и в салонное зеркало. Для файлов действует выбор выше. При обычной настройке боковые направления указаны по изображению, при расширенной — по подсказкам водителю.</p>
 <p>Установите камеру неподвижно. Для камеры следуйте подсказкам на экране. Каждый этап длится от двух секунд, пока не наберётся пять подходящих кадров. В начале файла нужны две секунды взгляда вперёд и ещё две вниз, если выбраны оба направления. Используйте только на стоянке.</p>
 <div class="actions"><button type="button" class="cancel">Отмена</button><button class="primary">Сохранить</button></div>
 </form></dialog>
+<dialog id="records"><h2>История анализа</h2><p>До 20 последних сеансов камеры и файлов в этом браузере. Сохраняются только сводные показатели. Полосы показывают долю кадров со взглядом вниз среди кадров с оценкой.</p>
+<div id="summaries"></div><div class="actions"><button id="clearHistory">Очистить</button><button class="primary cancel">Закрыть</button></div></dialog>
 <dialog id="camdlg"><h2>Выбор камеры</h2><p>Подключите телефон как веб-камеру в Windows или выберите обычную камеру. Разрешите браузеру доступ к видео. Микрофон не используется.</p>
 <video id="check" muted playsinline autoplay></video>
 <select id="devices" aria-label="Источник видеосигнала"></select>

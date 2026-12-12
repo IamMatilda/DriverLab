@@ -1,10 +1,22 @@
-"""Local CPU inference. Build L2CS-Net from numeric tensors, without pickle."""
+"""Local DirectML / CPU inference. Build L2CS-Net from numeric tensors, without pickle."""
 from pathlib import Path
 import hashlib
 import numpy as np
-import onnxruntime as ort
+import os
+import sys
+import warnings
 
 ROOT = Path(__file__).resolve().parent
+ACCELERATOR = Path(sys.prefix) / 'dml'
+if ACCELERATOR.is_dir() and os.getenv('DRIVERLAB_DEVICE','auto').lower() != 'cpu':
+    sys.path.insert(0,str(ACCELERATOR))
+try:
+    import onnxruntime as ort
+except (ImportError, OSError):
+    if str(ACCELERATOR) not in sys.path:
+        raise
+    sys.path.remove(str(ACCELERATOR))
+    import onnxruntime as ort
 WEIGHTS = {
     'gaze.safetensors': '75405bdc01f7086b3887280fe50c28a14bc62463a53fa749781e4a3cf98eca0e',
     'yolo11n.onnx': '7d8fd1717d9d5bbab6986cd134afb620649c7a394303d55b1e09fc00804cc5c1'
@@ -23,6 +35,13 @@ def session(blob):
     opts.intra_op_num_threads = 3
     opts.inter_op_num_threads = 1
     opts.add_session_config_entry('session.intra_op.allow_spinning', '0')
+    if 'DmlExecutionProvider' in ort.get_available_providers() and os.getenv('DRIVERLAB_DEVICE','auto').lower()!='cpu':
+        opts.enable_mem_pattern=False
+        opts.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
+        try:
+            return ort.InferenceSession(blob,sess_options=opts,providers=['DmlExecutionProvider','CPUExecutionProvider'])
+        except Exception as exc:
+            warnings.warn(f'DirectML unavailable, using CPU: {exc}')
     return ort.InferenceSession(blob, sess_options=opts, providers=['CPUExecutionProvider'])
 
 
