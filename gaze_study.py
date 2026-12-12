@@ -39,7 +39,7 @@ def evaluate(group,uid,size,sample,f,d,span,positives):
     times=[x['net_ms'] for x in sample.values() if x.get('net_ms') is not None]
     target=[any(start<=i<stop for start,stop in positives) for i in range(a,b)]
     for algo in ['base','v2','v3']:
-        engine=Engine(refs,enhanced=algo!='base',adaptive=algo=='v3')
+        engine=Engine(refs,enhanced=algo!='base',adaptive=algo=='v3',guarded=False)
         seq=[engine.measure(sample[i]) for i in range(a,b+1)]
         events=[e for r in seq for e in r['events']]+engine.finish()
         with (OUT/f'{uid}-{a}-{size}-{algo}.csv').open('w',newline='') as f:

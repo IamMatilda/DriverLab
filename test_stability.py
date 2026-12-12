@@ -89,7 +89,11 @@ class Filtering(unittest.TestCase):
     def test_guided_calibration(self):
         camera=Stream(2,0,live=True,extended=True)
         for i in range(170):
-            camera.process(dict(R,t=.1*i))
+            # Each prompt needs its own reference. Reusing the same frame
+            # for all six poses would produce six identical distances.
+            yaw,pitch={'forward':(0,0),'down':(0,20),'left':(-28,0),'right':(28,0),
+                       'panel':(12,12),'mirror':(10,-12),None:(0,0)}[camera.stage]
+            camera.process(dict(R,t=.1*i,head=[yaw,pitch,0,0],gaze=[yaw,pitch]))
         self.assertIsNone(camera.stage)
         self.assertEqual(list(camera.engine.ref),['forward','down','left','right','panel','mirror'])
         self.assertEqual(Stream(2,0,extended=True).sequence,['forward'])

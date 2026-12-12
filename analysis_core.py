@@ -22,6 +22,47 @@ def fit(rows):
     return dict(m=m,s=s,n=len(x))
 
 
+class FewStableFrames(ValueError):
+    """The live camera can still complete a small batch after a blink."""
+
+
+def fit_reference(rows, *, forward=True):
+    """Separate fitting for new sessions. Keep fit() for the archived experiments."""
+    valid = [r for r in rows if features(r) is not None]
+    ref = fit(valid)
+    center, spread = ref['m'], ref['s']
+    # Drop isolated blinks and movements, then recompute the neutral pose together
+    # with its uncertainty from the same frames. Never use later analysis frames.
+    inliers = []
+    for r in valid:
+        v = features(r)
+        if forward and any(v[j] < max(.10, .70 * center[j]) for j in (4, 5)):
+            continue
+        if any(abs(v[j] - center[j]) > 4 * spread[j] for j in range(4)):
+            continue
+        inliers.append(r)
+    if len(inliers) < MIN_CALIBRATION_FRAMES:
+        raise FewStableFrames('Нужно ещё несколько кадров с открытыми глазами.')
+    if len(inliers) < .5 * len(valid):
+        raise ValueError('Мало устойчивых измерений. Смотрите в одну точку, не меняя позу.')
+    ref = fit(inliers)
+    check_reference(ref, forward=forward)
+    return ref
+
+
+def check_reference(ref, *, forward):
+    if forward and min(ref['m'][4:]) < .12:
+        raise ValueError('Плохо видны открытые глаза. Проверьте освещение и положение камеры.')
+    if any(v > limit for v,limit in zip(ref['s'], (9, 6, 14, 9))):
+        raise ValueError('Направление меняется слишком сильно. Смотрите в одну точку.')
+
+
+def distinct_pose(first, second):
+    """Separate reference poses by at least two robust deviations on one axis."""
+    return any(abs(x-y) >= 2*max(s,t)
+               for x,y,s,t in zip(first['m'],second['m'],first['s'],second['s']))
+
+
 def zone(r, ref, dimensions, enhanced=True):
     if 'forward' not in ref or not r['head'] or (dimensions==4 and not r['gaze']):
         return None
@@ -49,6 +90,10 @@ def zone(r, ref, dimensions, enhanced=True):
     return label if best<=3 and second-best>=.12 else (lateral if best>3 else None)
 
 
+def lower_aperture(ratios):
+    return min(ratios)>=.45 and max(ratios)<=.92 and sum(ratios)<=1.65
+
+
 def refine_gaze(r,ref,label,previous,eyes):
     """Use a measured vertical gaze even if the driver barely nods.
 
@@ -74,7 +119,7 @@ def refine_gaze(r,ref,label,previous,eyes):
     lower=ref['down']['m']
     low_open=[a/b for a,b in zip(lower[4:],base[4:])]
     # Only use aperture as additional evidence if it changes in calibration.
-    if min(low_open)<.45 or max(low_open)>.92 or sum(low_open)>1.65:
+    if not lower_aperture(low_open):
         return label,False
     near_low=all(.76<=a/b<=1.19 for a,b in zip(opening,low_open))
     near_pose=(abs(r['head'][0]-lower[0])<15 and abs(r['head'][1]-lower[1])<12)
@@ -84,6 +129,60 @@ def refine_gaze(r,ref,label,previous,eyes):
     if label=='down' and min(opening)>.91 and abs(yaw)<10 and abs(dx)<12 and dy<12:
         return 'forward',False
     return label,False
+
+
+class ForwardGaze:
+    """Single-reference mode. Require additional evidence for modest eye movements."""
+    def __init__(self):
+        self.recent = deque(maxlen=32)
+
+    def update(self, r, ref, label, previous, eyes):
+        base, scale = ref['m'], ref['s']
+        t = r['t']
+        if (eyes is True or not r['head'] or not r['gaze'] or None in r['ear']
+                or min(base[4:]) < .1):
+            self.recent.clear()
+            return None, False
+        yaw = abs(r['head'][0]-base[0])
+        pitch = r['head'][1]-base[1]
+        dx = abs(r['gaze'][0]-base[2])
+        dy = r['gaze'][1]-base[3]
+        lids = [a/b for a,b in zip(r['ear'],base[4:])]
+        opening = sum(lids)/2
+        # A small tolerance near the EAR boundary avoids breaking a measured look
+        # on a single borderline EAR. Closure and missing eyes reset it above.
+        if min(lids)<.53 or max(lids)<.68:
+            self.recent.clear()
+            return None, False
+        if previous != 'down':
+            self.recent.clear()
+        while self.recent and t-self.recent[0][0]>.6:
+            self.recent.popleft()
+        # With the chin still lowered the eyes can return to the road. Look
+        # for both an upward excursion and a simultaneous change of aperture.
+        if (len(self.recent)>=3 and dx<20 and yaw<18 and dy<=22 and min(lids)>1.05
+                and dy <= median(v[1] for v in self.recent)-14
+                and opening >= median(v[2] for v in self.recent)+.12):
+            return 'forward', False
+
+        holding = previous == 'down'
+        # Re-evaluate the independent cues over a short trailing interval.
+        # A previous zone by itself cannot lower the threshold.
+        recent = [v for v in self.recent if t-v[0] <= .30]
+        nod = median([pitch]+[v[3] for v in recent]) >= max(8, 2*scale[1])
+        narrowed = (median([opening]+[v[2] for v in recent]) <= .84 and max(lids)<=1.
+                    and (pitch>=-2 or max(lids)<=.90))
+        noise = max(0., scale[3]-5)
+        threshold = (6 if holding else 12) if nod or narrowed else 16
+        down = yaw<=22 and dx<=32 and dy>=threshold+noise
+        if pitch>=14 and yaw<=16 and dx<=45 and dy>=20+noise:
+            down = True
+        if down:
+            self.recent.append((t,dy,opening,pitch))
+            return 'down', True
+        if label == 'down':
+            return None, False
+        return label, False
 
 
 class StableZone:
@@ -249,7 +348,8 @@ class Track:
 
 
 class Engine:
-    def __init__(self,ref=None,limit=2.,bridge=0.,enhanced=True,*,adaptive=True):
+    def __init__(self,ref=None,limit=2.,bridge=0.,enhanced=True,*,adaptive=True,guarded=True):
+        self.gaze_guard=ForwardGaze() if guarded else None
         self.adaptive=enhanced and adaptive
         self.enhanced=enhanced
         self.filters=[StableZone(),StableZone()]
@@ -308,7 +408,10 @@ class Engine:
         if self.adaptive:
             samples=self.filters[1].samples
             previous=self.filters[1].value if samples and t-samples[-1][0]<=.14 else None
-            candidate,supported=refine_gaze(r,self.ref,candidate,previous,self.eyes)
+            if self.gaze_guard is not None and set(self.ref)=={'forward'}:
+                candidate,supported=self.gaze_guard.update(r,self.ref['forward'],candidate,previous,self.eyes)
+            else:
+                candidate,supported=refine_gaze(r,self.ref,candidate,previous,self.eyes)
             gaze_ok=gaze_ok or supported
         raw_b=zb=candidate if gaze_ok else None
         if self.enhanced:

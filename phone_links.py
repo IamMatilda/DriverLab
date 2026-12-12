@@ -30,7 +30,7 @@ def run():
                     preds[i]=phones(model,rgb,roi) if rr[i]['scene'] else []
                     hand_context(hands,rgb,preds[i])
             for name in ['n','s']:
-                engine=Engine(ref)
+                engine=Engine(ref,guarded=False)
                 obs=[engine.measure(rr[i] if name=='n' else dict(rr[i],phones=preds[i])) for i in range(a,b+1)]
                 events=[e for r in obs for e in r['events']]+engine.finish()
                 events=[e for e in events if e['kind']=='B' and e['observed']>=.15]

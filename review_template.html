@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DriverLab · Повторная разметка</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#242629;background:#f3f4f6;font:16px/1.45 "Segoe UI",sans-serif}main{max-width:1220px;margin:0 auto;padding:24px}header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:20px}h1{font-size:28px;letter-spacing:-.6px;margin:0}h2{font-size:19px;margin:0 0 10px}p{color:#565960;margin:8px 0 16px}article,aside{background:white;border:1px solid #dfe1e6;border-radius:14px;overflow:hidden}section{display:grid;grid-template-columns:1.55fr 1fr;gap:18px;align-items:start}article .row{padding:14px 16px}aside{padding:20px}button,select{font:inherit;background:white;border:1px solid #c9cdd2;padding:8px 13px;border-radius:8px;cursor:pointer;color:inherit}button:hover,select:hover{background:#e8e9eb}.accent{color:white;background:#32353a;border-color:#32353a}.accent:hover{background:#4b5057}button:disabled{opacity:.45;cursor:default}video{display:block;width:100%;height:min(53vh,520px);background:#18191c;object-fit:contain}input{width:calc(100% - 32px);accent-color:#393c42;margin:16px 16px 0}output{margin-left:auto;font-variant-numeric:tabular-nums}ol{list-style:none;padding:0;max-height:210px;overflow:auto}li{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-bottom:6px;border-bottom:1px solid #eee;padding:4px 0}li button{padding:5px 8px}small{color:#696e76}.notice{font-size:14px;padding:11px;background:#f1f2f4;border-radius:7px}footer{margin-top:16px;color:#686b70;font-size:14px}#msg{color:#92350e;min-height:1.5em;margin:8px 0}#status{margin-top:12px}#mark{margin-bottom:10px}#progress{color:#5d6268}#selector{max-width:200px}hr{border:none;border-top:1px solid #e8e9eb;margin:18px 0}@media(max-width:850px){section{display:block}aside{margin-top:12px}main{padding:10px}h1{font-size:23px}video{height:42vh}}
+</style>
+<main>
+<header><div><h1>Повторная разметка взгляда</h1><span id="progress"></span></div><button id="save" class="accent">Скачать разметку</button></header>
+<section><article>
+<div class="row"><button id="prev" aria-label="Предыдущий фрагмент">←</button><select id="selector" aria-label="Фрагмент"></select><button id="next" aria-label="Следующий фрагмент">→</button><output id="time"></output></div>
+<video id="v" muted playsinline preload="auto"></video>
+<input type="range" min="0" value="0" id="seek" aria-label="Выбор кадра">
+<div class="row"><button id="play" class="accent">Смотреть</button><button id="left">−1 кадр</button><button id="right">+1 кадр</button><select id="speed" aria-label="Скорость"><option value="1">1×</option><option value="0.5">0,5×</option><option value="0.25">0,25×</option></select></div>
+</article><aside>
+<h2>Когда водитель смотрит вниз?</h2>
+<p>Отметьте первый кадр взгляда вниз и первый кадр после возврата. Даже короткий возврат разделяет два эпизода. Короткие взгляды тоже можно отметить.</p>
+<div id="mark" class="row"><button id="start" class="accent">Начало</button><button id="end">Конец</button><button id="cancel" hidden>Отменить</button></div>
+<div class="notice" id="hint"></div><ol id="list"></ol>
+<hr><h2>Оценка фрагмента</h2>
+<div class="row"><button id="done" class="accent">Готово</button><button id="unsure">Не уверен</button></div>
+<p id="status"></p><small>Если длительных отводов нет, нажмите «Готово». Если глаза плохо видны или граница сомнительна, выберите «Не уверен». Этот фрагмент пропускается при подсчёте.</small>
+<div id="msg" role="status"></div>
+</aside></section>
+<footer>Пробел запускает и останавливает видео. Стрелки переключают кадры. Интервалы от 2 секунд входят в сравнение. Для переноса результатов сохраните файл. Видео и разметка остаются на компьютере.</footer>
+</main>
+<script>
+const clips=/*CLIPS*/[], el=id=>document.getElementById(id), v=el('v');
+const key='driverlab-review-20261212-v1';
+let data={}, index=0, frame=0, begin=null;
+try{data=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+const current=()=>clips[index], item=()=>data[current().id]??={state:'open',ranges:[]};
+const fmt=n=>n.toFixed(2).replace('.',',');
+function redraw(){
+ const c=current(),r=item();
+ el('time').textContent='Кадр '+(frame+1)+' · '+fmt(c.pts[frame])+' / '+fmt(c.pts.at(-1))+' с';
+ el('seek').value=frame;el('end').disabled=begin===null;el('cancel').hidden=begin===null;
+ el('left').disabled=!frame;el('right').disabled=frame>=c.pts.length-2;
+ el('prev').disabled=index===0;el('next').disabled=index===clips.length-1;
+ el('start').disabled=begin!==null;
+ el('hint').textContent=begin===null?'Новая отметка начнётся с текущего кадра.':'Начало на '+fmt(c.pts[begin])+' с. Выберите первый кадр после отвода.';
+}
+function drawList(){
+ const c=current(),r=item();el('list').replaceChildren();
+ for(const [j,[a,b]] of r.ranges.entries()){
+  const li=document.createElement('li'),jump=document.createElement('button'),remove=document.createElement('button');
+  jump.textContent=fmt(c.pts[a])+' – '+fmt(c.pts[b])+' с';jump.onclick=()=>go(a);
+  remove.textContent='Убрать';remove.onclick=()=>{r.ranges.splice(j,1);change('open')};
+  li.append(jump,fmt(c.pts[b]-c.pts[a])+' с',remove);el('list').append(li)
+ }
+ el('status').textContent={done:'Проверено',unsure:'Нужен повторный просмотр',open:'Ещё не проверено'}[r.state];
+ const reviewed=clips.filter(x=>data[x.id]?.state==='done').length;
+ const unsure=clips.filter(x=>data[x.id]?.state==='unsure').length;
+ el('progress').textContent='Проверено '+reviewed+' из '+clips.length+' · Под вопросом '+unsure;
+ clips.forEach((x,i)=>el('selector').options[i].textContent='Фрагмент '+x.id+({done:' ✓',unsure:' ?'}[data[x.id]?.state]||''));
+ redraw();
+}
+function change(state){
+ item().state=state;el('msg').textContent='';
+ try{localStorage.setItem(key,JSON.stringify(data))}catch{el('msg').textContent='Автосохранение недоступно. Скачайте разметку перед выходом.'}
+ drawList();
+}
+function go(i){
+ v.pause();frame=Math.max(0,Math.min(current().pts.length-2,i));v.currentTime=current().pts[frame]+.001;redraw()
+}
+function load(i){
+ if(begin!==null){el('msg').textContent='Завершите или отмените начатый интервал.';el('selector').selectedIndex=index;return}
+ v.pause();index=i;frame=0;el('selector').selectedIndex=i;el('msg').textContent='';
+ v.src=current().file;v.playbackRate=Number(el('speed').value);
+ el('seek').max=current().pts.length-2;drawList()
+}
+function track(){
+ if(v.paused)return;
+ const t=v.currentTime,pts=current().pts;
+ frame=Math.max(0,Math.min(pts.length-2,pts.findLastIndex(x=>x<=t)));redraw();requestAnimationFrame(track)
+}
+function play(){if(v.paused){if(v.ended)go(0);v.play().catch(()=>{el('msg').textContent='Не удалось запустить видео.'})}else v.pause()}
+v.onplay=()=>{el('play').textContent='Пауза';track()};v.onpause=()=>{el('play').textContent='Смотреть'};
+v.onended=()=>{frame=current().pts.length-2;redraw()};
+v.onerror=()=>el('msg').textContent='Видео недоступно. Откройте страницу из папки с роликами в Chrome или Edge.';
+el('play').onclick=play;v.onclick=play;el('left').onclick=()=>go(frame-1);el('right').onclick=()=>go(frame+1);
+el('speed').onchange=e=>v.playbackRate=Number(e.target.value);
+el('seek').oninput=e=>go(Number(e.target.value));
+el('selector').onchange=e=>load(e.target.selectedIndex);
+el('prev').onclick=()=>load(index-1);el('next').onclick=()=>load(index+1);
+el('start').onclick=()=>{v.pause();begin=frame;el('msg').textContent='';redraw()};
+el('cancel').onclick=()=>{begin=null;el('msg').textContent='';redraw()};
+el('end').onclick=()=>{
+ v.pause();if(begin===null)return;
+ if(begin>=frame||item().ranges.some(([a,b])=>begin<b&&frame>a)){el('msg').textContent='Проверьте порядок границ и пересечение с другими интервалами.';return}
+ item().ranges.push([begin,frame]);item().ranges.sort((a,b)=>a[0]-b[0]);begin=null;change('open');
+};
+for(const state of ['done','unsure'])el(state).onclick=()=>{
+ if(begin!==null){el('msg').textContent='Завершите или отмените начатый интервал.';return}
+ v.pause();change(state)
+};
+el('save').onclick=()=>{
+ if(begin!==null){el('msg').textContent='Завершите или отмените начатый интервал.';return}
+ const rows=clips.map(c=>({uid:c.uid,first:c.first,stop:c.stop,state:data[c.id]?.state||'open',
+ ranges:(data[c.id]?.ranges||[]).map(([a,b])=>[a+c.first,b+c.first])}));
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}));a.download='driverlab-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('select,input'))return;
+ if(e.code==='Space'){e.preventDefault();play()}
+ if(e.code==='ArrowRight')go(frame+1);if(e.code==='ArrowLeft')go(frame-1);
+});
+clips.forEach(c=>el('selector').add(new Option(String(c.id))));load(0)
+</script></html>

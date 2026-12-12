@@ -116,6 +116,7 @@ $('report').onclick=()=>{
  add('p',finishedAt.toLocaleString('ru-RU')+' · '+({camera:'Камера',file:'Видеофайл',demo:'Демонстрация'})[mode]);
  add('p',stamp(observations.at(-1).t-observations[0].t)+' без калибровки · '+observations.length+' кадров · YOLO11'+observations[0].model+' · '+observations[0].provider);
  add('p',(options.enhanced?'С фильтрами':'Базовый режим')+' · Порог отвода '+fmt(options.limit,1)+' с · Уверенность от '+fmt(options.confidence)+' · Опорных поз '+Object.keys(refs).length);
+ if(meta.calibrationNote)add('p',meta.calibrationNote);
  add('h3','Доступность измерений');
  const chart=(title,n,total)=>{
   add('p',title+' · '+n+' из '+total+(total?' ('+fmt(n*100/total,1)+'%)':' · нет оценки'));
@@ -239,7 +240,7 @@ function cameraProgress(r){
  $('flag').hidden=false;
  $('flag').textContent=p.stage?prompt:'Калибровка завершена';
  const hints={scene:'Проверьте освещение и объектив.',face:'Расположите лицо в центре выбранной области.',small:'Придвиньтесь ближе к камере.',multiple:'Оставьте в области водителя одно лицо.',eyes:'Убедитесь, что глаза видны без бликов.',pose:'Держите голову прямо, не меняйте ракурс.'};
- $('target').textContent=!p.stage?'Начинаем анализ.':!p.usable?(hints[r.reason]||'Держите лицо и глаза в кадре.'):
+ $('target').textContent=!p.stage?'Начинаем анализ.':p.retry&&p.usable?p.retry:!p.usable?(hints[r.reason]||'Держите лицо и глаза в кадре.'):
    count<p.required?'Дождитесь пяти подходящих кадров.':'Удерживайте взгляд до завершения этапа.';
 }
 function show(index){
@@ -309,7 +310,11 @@ function receive(r){
  if(mode==='camera'||rows.length%3===1||r.events.length){show(rows.length-1);if(r.events.length)renderLog()}
  $('status').textContent=r.cal?'Калибровка…':'Обработано '+rows.length+(meta.frames?' из '+meta.frames:'');
  if(mode==='camera'){
-  $('calibration').textContent=r.progress?.stage?'Камера работает. Для каждого направления нужно минимум 2 с и 5 подходящих кадров.':(options.extended?'Шесть направлений':options.down?'Калибровка по двум направлениям':'Калибровка по взгляду вперёд')+' · Последние 60 с';
+  const n=refs.forward?.n;
+  const summary=options.extended?'Шесть направлений':options.down?'Два направления':'Взгляд вперёд';
+  $('calibration').textContent=r.progress?.stage
+   ? (r.progress.retry?'Повторяем этап. '+r.progress.retry:'Удерживайте взгляд от 2 с. Нужно 5 устойчивых измерений.')
+   : summary+(n?' · Опорных кадров вперёд '+n:'')+' · Последние 60 с';
   if(r.progress&&!r.progress.stage)$('status').textContent='Калибровка завершена';
   if(!r.cal&&rows.length>=5){
    const recent=rows.slice(-5);
@@ -318,7 +323,8 @@ function receive(r){
   }
   return;
  }
- $('calibration').textContent=options.down?'Калибровка по двум направлениям · 2 + 2 с':'Опорная поза по первым 2 с · Пробное правило для направления вниз';
+ if(r.calibration_note)meta.calibrationNote=r.calibration_note;
+ $('calibration').textContent=meta.calibrationNote||(options.down?'Калибровка по двум направлениям · 2 + 2 с':'Взгляд вперёд · Первые 2 с')+(refs.forward?' · Опорных кадров вперёд '+refs.forward.n:'');
 }
 async function load(kind,uid,file){
  const demo=kind==='demo';

@@ -15,7 +15,8 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, HTTPExcept
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from analysis_core import Engine, fit, features, MIN_CALIBRATION_FRAMES
+from analysis_core import (Engine, fit, fit_reference, check_reference, distinct_pose, lower_aperture,
+                           features, FewStableFrames, MIN_CALIBRATION_FRAMES)
 from networks import ROOT,load_models,PHONE_MODELS
 from vision import Vision
 from pilot import OUT,DATA,table
@@ -149,6 +150,22 @@ def example(uid:str,limit:float=Query(2,ge=.2,le=10),bridge:float=Query(0,ge=0,l
 POSES=('forward','down','left','right','panel','mirror')
 
 
+def check_pose(name, ref, existing):
+    if any(not distinct_pose(other, ref) for other in existing.values()):
+        raise ValueError('Направления почти совпадают. Переведите взгляд по подсказке.')
+    if name == 'down':
+        forward = existing['forward']['m']
+        lids = [a/b for a,b in zip(ref['m'][4:],forward[4:])]
+        if min(lids)<.45 or max(lids)<.60:
+            raise ValueError('Не закрывайте глаза при взгляде вниз.')
+        # With an oblique camera the vertical component can be small.
+        # Apply the same aperture and vertical cues as the two-pose classifier.
+        angle = ref['m'][3]-forward[3]
+        lower = lower_aperture(lids) and angle >= max(4, ref['s'][3], existing['forward']['s'][3])
+        if ref['m'][1]-forward[1] < 4 and angle < 6 and not lower:
+            raise ValueError('Не видно движения вниз. Опустите взгляд чуть ниже.')
+
+
 def validated_profile(refs):
     error='Профиль повреждён. Пройдите калибровку заново.'
     if not isinstance(refs,dict) or len(refs) not in (1,2,6) or set(refs)!=set(POSES[:len(refs)]):
@@ -163,7 +180,10 @@ def validated_profile(refs):
                 or any(type(v) not in (float,int) or not -360<=v<=360 for v in m+s)
                 or min(s)<1 or min(m[4:])<=0 or max(m[4:])>2):
             raise ValueError(error)
-        clean[name]=dict(m=m,s=s,n=n)
+        ref=dict(m=m,s=s,n=n)
+        check_reference(ref,forward=name=='forward')
+        check_pose(name,ref,clean)
+        clean[name]=ref
     return clean
 
 
@@ -173,10 +193,16 @@ class Stream:
         self.sequence = list(POSES) if extended and live else (['forward','down'] if down else ['forward'])
         self.settle_until = 0.
         self.stage = 'forward'
+        self.retry = ''
+        self.note = ''
         if live and profile is not None:
-            self.engine.ref=validated_profile(profile)
-            self.sequence=[]
-            self.stage=None
+            try:
+                self.engine.ref=validated_profile(profile)
+            except ValueError:
+                self.retry='Профиль не подходит. Калибруем заново.'
+            else:
+                self.sequence=[]
+                self.stage=None
         self.live = live
         self.started = None
         self.buffer = deque(maxlen=120 if live else None)
@@ -184,7 +210,10 @@ class Stream:
 
     def process(self, r):
         if not self.stage:
-            return dict(**r, **self.engine.measure(r))
+            result = dict(**r, **self.engine.measure(r))
+            if self.note:
+                result['calibration_note'] = self.note
+            return result
 
         state = self.stage
         usable = features(r) is not None
@@ -198,18 +227,40 @@ class Stream:
             self.buffer.append(r)
         duration = self.buffer[-1]['t'] - self.started if self.buffer else 0
         count = len(self.buffer)
+        keep = False
         if duration >= 2 and (not self.live or (usable and count >= MIN_CALIBRATION_FRAMES)):
-            self.engine.ref[state] = fit(self.buffer)
-            self.buffer.clear()
-            self.sequence.pop(0)
-            self.stage = self.sequence[0] if self.sequence else None
-            if self.live:
-                self.settle_until = r['t'] + .55
+            try:
+                ref = fit_reference(self.buffer, forward=state=='forward')
+                check_pose(state,ref,self.engine.ref)
+            except ValueError as exc:
+                if self.live:
+                    # Stay on this pose only. Never disconnect the camera on a bad attempt.
+                    self.retry = str(exc)
+                    keep = isinstance(exc, FewStableFrames) and count < 2 * MIN_CALIBRATION_FRAMES
+                    if not keep:
+                        count, duration = 0, 0.
+                elif state=='down':
+                    self.note = 'Вторую позу определить не удалось. Использована калибровка только вперёд. '+str(exc)
+                    self.stage = None
+                else:
+                    raise ValueError('Проверьте первые две секунды записи. '+str(exc)) from exc
+            else:
+                self.engine.ref[state] = ref
+                self.sequence.pop(0)
+                self.stage = self.sequence[0] if self.sequence else None
+                self.retry = ''
+                count = ref['n']
+            if not keep:
+                self.buffer.clear()
+                if self.live:
+                    self.settle_until = r['t'] + .55
 
         result = dict(**r, confirmed=[], cal=state, refs=self.engine.ref.copy(), events=[], active={})
+        if self.note:
+            result['calibration_note'] = self.note
         if self.live:
             result['progress'] = dict(count=count, required=MIN_CALIBRATION_FRAMES,
-                                      seconds=duration, usable=usable, stage=self.stage)
+                                      seconds=duration, usable=usable, stage=self.stage, retry=self.retry)
         return result
 
 
