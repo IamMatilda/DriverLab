@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from analysis_core import Engine, fit, features, MIN_CALIBRATION_FRAMES
-from networks import ROOT,load_models
+from networks import ROOT,load_models,PHONE_MODELS
 from vision import Vision
 from pilot import OUT,DATA,table
 
@@ -69,11 +69,22 @@ def crop_config(raw):
     return a,b,c,d
 
 
-def observe(rgb,i,t,roi,holder):
+@app.get('/detectors')
+def detectors():
+    installed=[k for k,name in PHONE_MODELS.items() if (ROOT/'models'/name).is_file()]
+    default='s' if 's' in installed and app.state.detector.provider=='DirectML' else 'n'
+    return dict(models=installed,default=default)
+
+
+def observe(rgb,i,t,roi,holder,model='n'):
     with lock:
+        network=app.state.detector.detector(model)
+        active=app.state.detector.provider
+        if active=='DirectML' and 'DmlExecutionProvider' not in network.get_providers():
+            active='DirectML + CPU'
         started=time.perf_counter()
-        row=app.state.detector.measure(rgb,roi,holder)
-        return dict(i=i,t=t,provider=app.state.detector.provider,ms=round(1000*(time.perf_counter()-started),2),**row)
+        row=app.state.detector.measure(rgb,roi,holder,model)
+        return dict(i=i,t=t,provider=active,model=model,ms=round(1000*(time.perf_counter()-started),2),**row)
 
 
 def preview(rgb):
@@ -104,7 +115,7 @@ def demo(uid,limit,bridge,confidence,enhanced=True):
             rgb=frame.to_ndarray(format='rgb24')
             # Exclude the telemetry strip from the demonstration only.
             rgb[478:]=[30,30,32]
-            yield encode(dict(**r,**engine.measure(r),provider='Демо',jpg=preview(rgb)))
+            yield encode(dict(**r,**engine.measure(r),provider='Демо',model='n',jpg=preview(rgb)))
             if i==rows[-1]['i']:break
     yield encode(dict(done=True,events=engine.finish()))
 
@@ -135,12 +146,37 @@ def example(uid:str,limit:float=Query(2,ge=.2,le=10),bridge:float=Query(0,ge=0,l
     return StreamingResponse(protect(demo(uid,limit,bridge,confidence,enhanced)),media_type='application/x-ndjson')
 
 
+POSES=('forward','down','left','right','panel','mirror')
+
+
+def validated_profile(refs):
+    error='Профиль повреждён. Пройдите калибровку заново.'
+    if not isinstance(refs,dict) or len(refs) not in (1,2,6) or set(refs)!=set(POSES[:len(refs)]):
+        raise ValueError(error)
+    clean={}
+    for name in POSES[:len(refs)]:
+        rec=refs[name]
+        if not isinstance(rec,dict):raise ValueError(error)
+        m,s,n=rec.get('m'),rec.get('s'),rec.get('n')
+        if (not isinstance(m,list) or len(m)!=6 or not isinstance(s,list) or len(s)!=4
+                or type(n) is not int or not MIN_CALIBRATION_FRAMES<=n<=120
+                or any(type(v) not in (float,int) or not -360<=v<=360 for v in m+s)
+                or min(s)<1 or min(m[4:])<=0 or max(m[4:])>2):
+            raise ValueError(error)
+        clean[name]=dict(m=m,s=s,n=n)
+    return clean
+
+
 class Stream:
-    def __init__(self, limit, bridge, down=False, *, live=False, extended=False, enhanced=True):
+    def __init__(self, limit, bridge, down=False, *, live=False, extended=False, enhanced=True, profile=None):
         self.engine = Engine({}, limit, bridge, enhanced)
-        self.sequence = ['forward','down','left','right','panel','mirror'] if extended and live else (['forward','down'] if down else ['forward'])
+        self.sequence = list(POSES) if extended and live else (['forward','down'] if down else ['forward'])
         self.settle_until = 0.
         self.stage = 'forward'
+        if live and profile is not None:
+            self.engine.ref=validated_profile(profile)
+            self.sequence=[]
+            self.stage=None
         self.live = live
         self.started = None
         self.buffer = deque(maxlen=120 if live else None)
@@ -177,7 +213,7 @@ class Stream:
         return result
 
 
-def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True):
+def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True,model='n'):
     stream=Stream(limit,bridge,down,enhanced=enhanced)
     with tmp, av.open(tmp,mode='r',options={'protocol_whitelist':'pipe','format_whitelist':'mov,matroska,webm,avi'}) as video:
         if not video.streams.video: raise ValueError('В файле нет видеодорожки.')
@@ -195,7 +231,7 @@ def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True):
             rgb=frame.to_ndarray(format='rgb24')
             rotation=frame.rotation%360
             if rotation:rgb=np.ascontiguousarray(np.rot90(rgb,rotation//90))
-            obs=observe(rgb,i,t,roi,holder)
+            obs=observe(rgb,i,t,roi,holder,model)
             obs['phones']=[p for p in obs['phones'] if p['score']>=confidence]
             r=stream.process(obs)
             if i%10==0:r['jpg']=preview(rgb)
@@ -206,7 +242,7 @@ def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True):
 
 @app.post('/file')
 async def upload(request:Request,limit:float=Query(2,ge=.2,le=10),bridge:float=Query(0,ge=0,le=1),confidence:float=Query(.25,ge=.25,le=1),
-                 roi:str='',holder:str='',down:bool=False,enhanced:bool=True):
+                 roi:str='',holder:str='',down:bool=False,enhanced:bool=True,model:str='n'):
     if request.headers.get('content-type')!='application/octet-stream':raise HTTPException(415)
     tmp=tempfile.SpooledTemporaryFile(max_size=12*1024**2)
     try:
@@ -214,7 +250,7 @@ async def upload(request:Request,limit:float=Query(2,ge=.2,le=10),bridge:float=Q
             if tmp.tell()+len(part)>1024**3: raise HTTPException(413,'Выберите файл меньше 1 ГБ.')
             tmp.write(part)
         tmp.seek(0)
-        iterator=analyze_file(tmp,limit,bridge,crop_config(roi),crop_config(holder) if holder else None,down,confidence,enhanced)
+        iterator=analyze_file(tmp,limit,bridge,crop_config(roi),crop_config(holder) if holder else None,down,confidence,enhanced,model)
         return StreamingResponse(protect(iterator),media_type='application/x-ndjson')
     except BaseException:
         tmp.close()
@@ -235,7 +271,7 @@ async def camera(ws:WebSocket):
         if not .25<=confidence<=1:raise ValueError('Некорректная уверенность')
         roi=crop_config(opts['roi'])
         holder=crop_config(opts['holder']) if opts['holder'] else None
-        stream=Stream(limit,bridge,opts['down'],live=True,extended=bool(opts.get('extended')),enhanced=bool(opts.get('enhanced',True)))
+        stream=Stream(limit,bridge,opts['down'],live=True,extended=bool(opts.get('extended')),enhanced=bool(opts.get('enhanced',True)),profile=opts.get('profile'))
         i=0
         ts=-1
         while True:
@@ -248,7 +284,7 @@ async def camera(ws:WebSocket):
             ts=t
             bgr=cv2.imdecode(np.frombuffer(buf[8:],np.uint8),cv2.IMREAD_COLOR)
             if bgr is None: raise ValueError('Нет кадра камеры')
-            row=await asyncio.to_thread(observe,cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB),i,t,roi,holder)
+            row=await asyncio.to_thread(observe,cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB),i,t,roi,holder,opts.get('model','n'))
             row['phones']=[p for p in row['phones'] if p['score']>=confidence]
             await ws.send_json(stream.process(row))
             i+=1

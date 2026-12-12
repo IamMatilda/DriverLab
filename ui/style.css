@@ -38,3 +38,15 @@ dialog input[type=checkbox]{height:20px;width:20px;flex-shrink:0;accent-color:#3
 #summaries .meter div{height:100%;background:#56575c}
 @media(max-width:850px){.bar{gap:8px;min-height:64px;height:auto;flex-wrap:wrap;padding:10px 0}.bar .status,.bar .subtitle{display:none}.bar button{padding:0 9px}.brand{font-size:19px}#method{flex-basis:100%}.viewbar .spacer{display:none}}
 @media(max-width:440px){.brand svg,.bar button svg{display:none}.bar{gap:4px}}
+#profiles{max-width:70%}
+#reportdlg{width:min(95vw,590px)}
+#printout p{font-size:15px;margin:9px 0}
+#printout h3{margin:18px 0 8px}
+#printout small{display:block;color:#58595d;margin:16px 0}
+#printout .meter div{height:100%;background:#51525a}
+@media print{
+ body>*:not(#reportdlg),#reportdlg .actions{display:none!important}
+ #reportdlg[open]{position:static;width:100%;height:auto;max-height:none;max-width:none;margin:0;padding:0;overflow:visible}
+ #reportdlg::backdrop{background:white}
+ #printout{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}

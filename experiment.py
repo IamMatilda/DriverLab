@@ -56,7 +56,7 @@ def read(uid):
 
 
 def analyze(rr,ref,enhanced):
-    engine=Engine(ref,enhanced=enhanced)
+    engine=Engine(ref,enhanced=enhanced,adaptive=False)
     rows=[dict(**r,**engine.measure(r)) for r in rr]
     return rows, [e for r in rows for e in r['events']]+engine.finish()
 

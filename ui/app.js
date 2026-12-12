@@ -67,8 +67,88 @@ function drawHistory(){
 }
 $('history').onclick=()=>{drawHistory();$('records').showModal()};
 $('clearHistory').onclick=()=>{if(confirm('Удалить все сводки в этом браузере?')){localStorage.removeItem(key);drawHistory()}};
+const profileKey='driverlab.calibration.v1';
+let device='',finishedAt;
+function profiles(){
+ try{
+  const list=JSON.parse(localStorage.getItem(profileKey));
+  if(Array.isArray(list))return list.filter(r=>r&&typeof r.name==='string'&&r.refs?.forward);
+ }catch{}
+ return [];
+}
+function fillProfiles(){
+ const choices=profiles().filter(r=>r.device===$('devices').value&&r.roi===saved.roi);
+ $('profiles').replaceChildren(new Option('Пройти заново',''),...choices.map(r=>new Option(r.name+' · '+Object.keys(r.refs).length+' поз.',r.id)));
+ $('forget').hidden=true;
+}
+$('profiles').onchange=()=>{
+ $('forget').hidden=!$('profiles').value;
+ $('hint').textContent=$('profiles').value?'Используйте профиль того же человека при прежнем положении камеры и сиденья.':'Смотрите вперёд и следуйте подсказкам.';
+};
+$('forget').onclick=()=>{
+ if(!confirm('Удалить выбранный профиль из браузера?'))return;
+ try{
+  localStorage.setItem(profileKey,JSON.stringify(profiles().filter(p=>p.id!==$('profiles').value)));
+  fillProfiles();$('profiles').onchange()
+ }catch{notice('Не удалось удалить профиль.')}
+};
+$('remember').onclick=()=>{
+ if(!device||!refs.forward)return;
+ const name=prompt('Имя профиля. В браузере сохранятся опорные измерения без фото и видео.')?.trim().slice(0,40);
+ if(!name)return;
+ const list=profiles(),same=p=>p.name===name&&p.device===device&&p.roi===options.roi;
+ if(list.some(same)&&!confirm('Заменить одноимённый профиль этой камеры?'))return;
+ try{
+  const record={id:crypto.randomUUID(),device,roi:options.roi,name,refs};
+  localStorage.setItem(profileKey,JSON.stringify([record,...list.filter(p=>!same(p))]));
+  $('remember').textContent='Профиль сохранён'
+ }catch{notice('Не удалось сохранить профиль в браузере.')}
+};
+$('report').onclick=()=>{
+ const root=$('printout');root.replaceChildren();
+ function add(tag,txt){const el=document.createElement(tag);el.textContent=txt;root.append(el);return el}
+ const observations=rows.filter(r=>!r.cal);
+ if(!observations.length)return;
+ const known=observations.filter(r=>r.b!=null&&r.b!=='side');
+ const down=known.filter(r=>['down','panel'].includes(r.b));
+ const eventsB=events.filter(e=>e.kind==='B');
+ add('h2','DriverLab · Отчёт по сеансу');
+ add('p',finishedAt.toLocaleString('ru-RU')+' · '+({camera:'Камера',file:'Видеофайл',demo:'Демонстрация'})[mode]);
+ add('p',stamp(observations.at(-1).t-observations[0].t)+' без калибровки · '+observations.length+' кадров · YOLO11'+observations[0].model+' · '+observations[0].provider);
+ add('p',(options.enhanced?'С фильтрами':'Базовый режим')+' · Порог отвода '+fmt(options.limit,1)+' с · Уверенность от '+fmt(options.confidence)+' · Опорных поз '+Object.keys(refs).length);
+ add('h3','Доступность измерений');
+ const chart=(title,n,total)=>{
+  add('p',title+' · '+n+' из '+total+(total?' ('+fmt(n*100/total,1)+'%)':' · нет оценки'));
+  const bar=add('div',''),fill=document.createElement('div');bar.className='meter';
+  fill.style.width=(total?n*100/total:0)+'%';bar.append(fill)
+ };
+ chart('Определено направление',known.length,observations.length);
+ chart('Вниз среди кадров с оценкой',down.length,known.length);
+ chart('Обнаружен телефон',observations.filter(r=>r.phone).length,observations.length);
+ add('h3','Предупреждения');
+ for(const k of ['A','B','eyes','mouth']){
+  const signals=events.filter(e=>e.kind===k&&e.alert!=null);
+  add('p',labels[k]+' — '+signals.length);
+ }
+ add('p','Возможная связь с телефоном у '+eventsB.filter(e=>e.alert!=null&&e.target==='phone').length+' предупреждений Б.');
+ add('p','Самый длительный отвод по Б — '+(eventsB.length?stamp(eventsB.reduce((v,e)=>Math.max(v,e.observed),0)):known.length?'не обнаружен':'нет оценки')+'.');
+ add('small','Показатели А и Б относятся к одной записи. Их нельзя складывать. Отсутствие оценки не означает взгляд вперёд. Результаты исследовательского прототипа требуют проверки по видео.');
+ $('reportdlg').showModal()
+};
+$('print').onclick=()=>window.print();
+async function listModels(){
+ try{
+  const response=await fetch('/detectors');
+  if(!response.ok)return;
+  const {models,default:preferred}=await response.json();
+  const select=$('model');
+  for(const name of models)if(name!=='n')select.add(new Option('YOLO11'+name,name));
+  if(!mode&&!$('settings').open){select.value=preferred;saved.model=preferred}
+  $('modelHint').textContent='Рекомендуется YOLO11'+preferred+'. '+(models.length===1?'Для добавления моделей запустите models.cmd. ':'')+'Примеры используют сохранённые результаты YOLO11n.';
+ }catch{}
+}
 function settings(){
- return {extended:$('extended').checked,enhanced:$('enhanced').checked,confidence:+$('confidence').value,limit:+$('limit').value,bridge:+$('bridge').value,roi:$('roi').value,holder:$('holder').value,down:$('down').value==='yes'};
+ return {model:$('model').value,extended:$('extended').checked,enhanced:$('enhanced').checked,confidence:+$('confidence').value,limit:+$('limit').value,bridge:+$('bridge').value,roi:$('roi').value,holder:$('holder').value,down:$('down').value==='yes'};
 }
 let saved=settings();
 function notice(text=''){$('notice').textContent=text;$('notice').hidden=!text}
@@ -83,7 +163,8 @@ function pause(){clearTimeout(player);player=0;$('play').textContent='▶'}
 function reset(kind,title){
  $('welcome').hidden=true;$('results').hidden=false;
  pause();closeVideo();notice();rows=[];events=[];meta={};refs={};pos=0;prevImage=null;
- options={...saved};mode=kind;played.clear();$('sound').hidden=kind!=='camera';$('brief').textContent='Подготовка…';
+ options={...saved};mode=kind;played.clear();$('report').hidden=true;$('remember').hidden=true;$('remember').textContent='Сохранить профиль';
+ if(mode==='demo')options.model='n';$('sound').hidden=kind!=='camera';$('brief').textContent='Подготовка…';
  $('method').textContent=options.enhanced?'Сглаживание и проверка телефона':'Базовый режим';
  state(true,'Подготовка…');
  if(objectURL)URL.revokeObjectURL(objectURL);
@@ -174,8 +255,9 @@ function show(index){
  $('clock').textContent=stamp(r.t);
  $('frame').textContent='Кадр '+r.i;$('speed').textContent=(r.provider?r.provider+' · ':'')+fmt(r.ms,0)+' мс';
  const active=r.active.B;
+ if(!r.cal||!options.extended)$('method').textContent='YOLO11'+r.model+' · '+(options.enhanced?'Сглаживание и проверка телефона':'Базовый режим');
  if(options.extended&&mode==='camera'&&r.cal)$('method').textContent='Калибровка · '+(Object.keys(refs).length)+' из 6 направлений готовы';
- else if(options.extended&&mode==='camera')$('method').textContent=options.enhanced?'Шесть направлений · Сглаживание и проверка телефона':'Шесть направлений · Без фильтров';
+ else if(options.extended&&mode==='camera')$('method').textContent+=' · 6 направлений';
  const gu=$('gauges');gu.replaceChildren();
  function metric(label,value,extra,style=''){
   const el=document.createElement('div');el.className='reading';
@@ -219,8 +301,9 @@ function receive(r){
  if(r.error)throw Error(r.error);
  if(r.meta){meta=r.meta;if(meta.refs)refs=meta.refs;$('name').textContent=meta.name||$('name').textContent;return}
  events.push(...r.events);
- if(r.done){renderLog();archive();return}
+ if(r.done){renderLog();archive();finishedAt=new Date();$('report').hidden=!rows.some(x=>!x.cal);return}
  if(r.refs)refs=r.refs;
+ if(mode==='camera'&&r.progress&&!r.progress.stage&&device)$('remember').hidden=false;
  rows.push(r);
  if(mode==='demo')return;
  if(mode==='camera'||rows.length%3===1||r.events.length){show(rows.length-1);if(r.events.length)renderLog()}
@@ -269,7 +352,7 @@ function save(kind){
  if(!rows.length)return;
  let body;
  if(kind==='json')body=JSON.stringify({name:$('name').textContent,mode,options,refs,events,rows:rows.map(({jpg,...r})=>r)},null,1);
- else body='\ufeff'+[['кадр','время_с','A','Б','поворот','наклон','взгляд_X','взгляд_Y','EAR_1','EAR_2','MAR','глаза_закрыты','рот_открыт','телефон','видимость_области','q','D30','обработка_мс','пропуск','калибровка','А_до_сглаживания','Б_до_сглаживания','рамки_до_проверки','режим'],...rows.map(r=>[r.i,r.t,r.a,r.b,r.head?.[0],r.head?.[1],r.gaze?.[0],r.gaze?.[1],...r.ear,r.mar,r.eye,r.mouth,r.phone,r.view,r.active.B?.q,r.d,r.ms,r.reason,r.cal,r.raw_a,r.raw_b,r.phones.length,r.provider])].map(a=>a.map(x=>typeof x==='number'?String(x).replace('.',','):x).join(';')).join('\r\n');
+ else body='\ufeff'+[['кадр','время_с','A','Б','поворот','наклон','взгляд_X','взгляд_Y','EAR_1','EAR_2','MAR','глаза_закрыты','рот_открыт','телефон','видимость_области','q','D30','обработка_мс','пропуск','калибровка','А_до_сглаживания','Б_до_сглаживания','рамки_до_проверки','режим','модель'],...rows.map(r=>[r.i,r.t,r.a,r.b,r.head?.[0],r.head?.[1],r.gaze?.[0],r.gaze?.[1],...r.ear,r.mar,r.eye,r.mouth,r.phone,r.view,r.active.B?.q,r.d,r.ms,r.reason,r.cal,r.raw_a,r.raw_b,r.phones.length,r.provider,r.model])].map(a=>a.map(x=>typeof x==='number'?String(x).replace('.',','):x).join(';')).join('\r\n');
  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([body],{type:'application/'+kind}));link.download='DriverLab-'+Date.now()+'.'+kind;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 $('save').onclick=()=>save('csv');$('json').onclick=()=>save('json');
@@ -284,7 +367,7 @@ $('play').onclick=()=>{if(player)return pause();if(!rows.length)return;
 timeline.onclick=e=>{if(!working&&mode!=='camera'&&rows.length){pause();const t=rows[0].t+e.offsetX/timeline.clientWidth*(rows.at(-1).t-rows[0].t);show(rows.findIndex(r=>r.t>=t))}};
 still.onload=movie.onloadedmetadata=()=>overlay(rows[pos]);
 window.onresize=()=>{if(mode!=='camera'||stream)overlay(rows[pos]);chart()};
-$('prefs').onclick=()=>{$('extended').checked=saved.extended;$('enhanced').checked=saved.enhanced;$('confidence').value=saved.confidence;$('limit').value=saved.limit;$('bridge').value=saved.bridge;$('roi').value=saved.roi;$('holder').value=saved.holder;$('down').value=saved.down?'yes':'no';$('settings').showModal()};
+$('prefs').onclick=()=>{$('model').value=saved.model;$('extended').checked=saved.extended;$('enhanced').checked=saved.enhanced;$('confidence').value=saved.confidence;$('limit').value=saved.limit;$('bridge').value=saved.bridge;$('roi').value=saved.roi;$('holder').value=saved.holder;$('down').value=saved.down?'yes':'no';$('settings').showModal()};
 $('form').onsubmit=e=>{e.preventDefault();const p=settings();if(p.holder){const v=p.holder.split(',').map(Number);if(v.length!==4||!v.every(x=>x>=0&&x<=1)||v[2]-v[0]<.03||v[3]-v[1]<.03)return alert('Укажите четыре координаты от 0 до 1 в порядке слева направо, сверху вниз.')}saved=p;$('settings').close()};
 document.querySelectorAll('.cancel').forEach(el=>el.onclick=()=>el.closest('dialog').close());
 
@@ -300,7 +383,7 @@ async function preview(deviceId){
   const sources=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
   const current=s.getVideoTracks()[0].getSettings().deviceId;
   $('devices').replaceChildren(...sources.map((d,i)=>new Option(d.label||'Камера '+(i+1),d.deviceId,false,d.deviceId===current)));
-  $('start').disabled=false;$('hint').textContent='Смотрите вперёд до завершения калибровки.'+(saved.extended?' Затем следуйте подсказкам для остальных пяти направлений.':saved.down?' По подсказке переведите взгляд вниз.':' Для более точного анализа выберите «Вперёд, затем вниз» в настройках.');
+  fillProfiles();$('start').disabled=false;$('hint').textContent='Смотрите вперёд до завершения калибровки.'+(saved.extended?' Затем следуйте подсказкам для остальных пяти направлений.':saved.down?' По подсказке переведите взгляд вниз.':' Для более точного анализа выберите «Вперёд, затем вниз» в настройках.');
  }catch(e){if(id===camSerial){releasePreview();$('hint').textContent='Камера недоступна. Проверьте подключение и разрешения браузера.'}}
 }
 $('camera').onclick=()=>{pause();$('camdlg').showModal();preview()};
@@ -308,8 +391,11 @@ $('devices').onchange=()=>preview($('devices').value);
 $('camdlg').onclose=releasePreview;
 $('start').onclick=async()=>{
  if(!previewStream)return;
+ device=$('devices').value;
+ const profile=profiles().find(p=>p.id===$('profiles').value&&p.device===device&&p.roi===saved.roi);
  const s=previewStream;previewStream=null;$('camdlg').close();
  reset('camera','Камера · '+s.getVideoTracks()[0].label);stream=s;
+ if(profile){refs=profile.refs;options.down=!!refs.down;options.extended=!!refs.panel}
  movie.srcObject=s;movie.hidden=false;movie.autoplay=true;
  try{await movie.play()}catch{closeVideo();state(false,'Ошибка');return notice('Не удалось запустить видео.')}
  const cvs=document.createElement('canvas'),ctx=cvs.getContext('2d');
@@ -326,7 +412,7 @@ $('start').onclick=async()=>{
    sock.send(new Blob([new Float64Array([t]),b]))
   },'image/jpeg',.88)
  }
- sock.onopen=()=>{sock.send(JSON.stringify(options));origin=performance.now();frame()};
+ sock.onopen=()=>{sock.send(JSON.stringify({...options,profile:profile?.refs}));origin=performance.now();frame()};
  sock.onmessage=e=>{if(ws!==sock)return;try{let r=JSON.parse(e.data);if(!stream&&!r.done){if(!r.error)receive(r);return}receive(r);if(r.done){ended=true;sock.close()}else if(r.reason==='scene'){setTimeout(frame,90)}else frame()}catch(error){notice(error.message);sock.close()}};
  sock.onclose=()=>{if(sock!==ws)return;ws=null;closeVideo();surface(boxes);$('sound').hidden=true;$('brief').textContent='Камера отключена';$('brief').classList.remove('warn');$('flag').hidden=true;$('calibration').textContent='Камера отключена.';state(false,'Камера отключена');renderLog();if(!ended&&$('notice').hidden)notice('Соединение с камерой прервано.')};
  s.getVideoTracks()[0].onended=()=>{if(ws===sock)$('stop').click()};
@@ -334,6 +420,7 @@ $('start').onclick=async()=>{
 $('stop').onclick=()=>{if(mode==='camera'){closeVideo();surface(boxes);if(ws?.readyState===1)ws.send(new ArrayBuffer(0));else if(ws)ws.close();else state(false,'Камера отключена')}else controller?.abort()};
 window.addEventListener('pagehide',()=>{releasePreview();closeVideo();ws?.close();controller?.abort()});
 async function init(){
+ await listModels();
  $('welcome').hidden=false;
  try{
   const response=await fetch('/examples');

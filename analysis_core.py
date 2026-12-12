@@ -49,6 +49,43 @@ def zone(r, ref, dimensions, enhanced=True):
     return label if best<=3 and second-best>=.12 else (lateral if best>3 else None)
 
 
+def refine_gaze(r,ref,label,previous,eyes):
+    """Use a measured vertical gaze even if the driver barely nods.
+
+    Returns the candidate and whether the eyelid measurement supports it.
+    No gaze estimate is created from eyelid width alone.
+    """
+    if (eyes is True or 'forward' not in ref or not r['head'] or not r['gaze']
+            or None in r['ear'] or len(ref)>2):
+        return label,False
+    base=ref['forward']['m']
+    if min(base[4:])<.1:
+        return label,False
+    opening=[a/b for a,b in zip(r['ear'],base[4:])]
+    dx,dy=(a-b for a,b in zip(r['gaze'],base[2:4]))
+    yaw=r['head'][0]-base[0]
+    if 'down' not in ref:
+        # Hysteresis applies only to actual measurements, never to missing frames.
+        if (abs(yaw)<=28 and abs(dx)<=32 and dy>=(6 if previous=='down' else 12)
+                and min(opening)>=.55 and max(opening)>=.70):
+            return 'down',True
+        return label,False
+
+    lower=ref['down']['m']
+    low_open=[a/b for a,b in zip(lower[4:],base[4:])]
+    # Only use aperture as additional evidence if it changes in calibration.
+    if min(low_open)<.45 or max(low_open)>.92 or sum(low_open)>1.65:
+        return label,False
+    near_low=all(.76<=a/b<=1.19 for a,b in zip(opening,low_open))
+    near_pose=(abs(r['head'][0]-lower[0])<15 and abs(r['head'][1]-lower[1])<12)
+    if near_low and near_pose and abs(r['gaze'][0]-lower[2])<19:
+        if label=='down' or dy>=4 or (previous=='down' and dy>=-5):
+            return 'down',True
+    if label=='down' and min(opening)>.91 and abs(yaw)<10 and abs(dx)<12 and dy<12:
+        return 'forward',False
+    return label,False
+
+
 class StableZone:
     """Causal short vote. Never carry a measurement across loss of eyes/pose."""
     def __init__(self):
@@ -85,7 +122,8 @@ def overlap(box,other):
 
 
 class PhoneFilter:
-    def __init__(self):
+    def __init__(self, strict=True):
+        self.strict=strict
         self.recent=deque(maxlen=5)
         self.last_face=None
 
@@ -114,8 +152,12 @@ class PhoneFilter:
                            and b-y>1.3*(a-x)*r.get('aspect',640/510))
                 if not ear_phone and fraction>.8 and ((a-x)*(b-y)<.42*(h-l)*(d-u) or b-y<.43*(d-u)):
                     continue
+                # Small, weak boxes straddling a cheek can be fingers or glasses.
+                if (self.strict and fraction>.15 and score<.5 and not ear_phone
+                        and b-y<.35*(d-u) and u<(y+b)/2<d):
+                    continue
                 # Weak horizontal reflections and bottle-like boxes near the face.
-                if score<.4 and (a-x)*r.get('aspect',640/510)>1.65*(b-y) and (y+b)/2<d:
+                if score<(.70 if self.strict else .4) and (a-x)*r.get('aspect',640/510)>1.65*(b-y) and (y+b)/2<d:
                     continue
             candidates.append(box)
             if any(overlap(box,p['box'])[1]>.6 for p in accepted):
@@ -207,10 +249,11 @@ class Track:
 
 
 class Engine:
-    def __init__(self,ref=None,limit=2.,bridge=0.,enhanced=True):
+    def __init__(self,ref=None,limit=2.,bridge=0.,enhanced=True,*,adaptive=True):
+        self.adaptive=enhanced and adaptive
         self.enhanced=enhanced
         self.filters=[StableZone(),StableZone()]
-        self.detector=PhoneFilter()
+        self.detector=PhoneFilter(strict=self.adaptive)
         self.ref=ref or {}
         self.tracks={'A':Track('A',limit,bridge),'B':Track('B',limit,bridge),
                      'eyes':Track('eyes',.8),'mouth':Track('mouth',1.5)}
@@ -262,6 +305,11 @@ class Engine:
             if lower and min(lower)>=.1:
                 gaze_ok=(max(a/b for a,b in zip(r['ear'],base))>=.60 and
                          min(a/b for a,b in zip(r['ear'],lower))>.76)
+        if self.adaptive:
+            samples=self.filters[1].samples
+            previous=self.filters[1].value if samples and t-samples[-1][0]<=.14 else None
+            candidate,supported=refine_gaze(r,self.ref,candidate,previous,self.eyes)
+            gaze_ok=gaze_ok or supported
         raw_b=zb=candidate if gaze_ok else None
         if self.enhanced:
             za=self.filters[0].update(t,za,bool(r['head']))

@@ -36,6 +36,9 @@ def pose(points, w, h):
 def gaze_angles(model, face):
     x = cv2.resize(face,(224,224),interpolation=cv2.INTER_LINEAR).astype('f') / 255.
     x = (x-np.array([.485,.456,.406],'f')) / np.array([.229,.224,.225],'f')
+    if model.get_inputs()[0].shape[-1]==448:
+        # Match the 224 -> 448 resize used by L2CS-Net before inference.
+        x=cv2.resize(x,(448,448),interpolation=cv2.INTER_LINEAR)
     outputs = model.run(None, {'rgb':x.transpose(2,0,1)[None]})
     # For display, positive is image-right / down, following the original visualizer.
     return [round(-float(v[0] @ (np.arange(90)*4-180)),3) for v in outputs]
@@ -100,9 +103,21 @@ def create_mesh(hands=False):
         solution_base.__file__ = original
 
 
+def hand_context(hands_model,rgb,boxes):
+    if boxes:
+        # Hand context is optional: phone use may occlude fingertips or the palm.
+        hands = hands_model.process(rgb).multi_hand_landmarks or []
+        for box in boxes:
+            x1,y1,x2,y2 = box['box']
+            pad=max(x2-x1,y2-y1)*.18
+            box['hand']=any(sum(x1-pad<=p.x<=x2+pad and y1-pad<=p.y<=y2+pad
+                                 for p in hand.landmark)>=3 for hand in hands)
+
+
 class Vision:
     def __init__(self, models):
         self.gaze,self.yolo = models
+        self.detectors={'n':self.yolo}
         self.mesh = create_mesh()
         self.hands = create_mesh(hands=True)
         self.provider = "DirectML" if all("DmlExecutionProvider" in m.get_providers() for m in models) else "CPU"
@@ -110,21 +125,27 @@ class Vision:
         self.mesh.close()
         self.hands.close()
 
-    def measure(self,rgb,roi=(0,0,1,1),holder=None):
+    def detector(self,size):
+        # The service serializes calls; never change another stream's model.
+        from networks import PHONE_MODELS, phone_network
+        if not isinstance(size,str) or size not in PHONE_MODELS:
+            raise ValueError('Неизвестный детектор телефона.')
+        if size not in self.detectors:
+            try:
+                self.detectors[size]=phone_network(size)
+            except Exception as exc:
+                raise ValueError(f'Не удалось загрузить YOLO11{size}. Проверьте веса или выберите YOLO11n.') from exc
+        return self.detectors[size]
+
+    def measure(self,rgb,roi=(0,0,1,1),holder=None,size='n'):
+        detector=self.detector(size)
         h,w = rgb.shape[:2]
         gray = cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
         x,y,a,b = np.rint(np.array(roi)*[w,h,w,h]).astype(int)
         area = gray[y:b,x:a]
         usable = bool(area.size and area.std()>9 and (area>245).mean()<.75)
-        boxes = phones(self.yolo,rgb,roi,holder) if usable else []
-        if boxes:
-            # Hand context is optional: phone use may occlude fingertips or the palm.
-            hands = self.hands.process(rgb).multi_hand_landmarks or []
-            for box in boxes:
-                x1,y1,x2,y2 = box['box']
-                pad=max(x2-x1,y2-y1)*.18
-                box['hand']=any(sum(x1-pad<=p.x<=x2+pad and y1-pad<=p.y<=y2+pad
-                                     for p in hand.landmark)>=3 for hand in hands)
+        boxes = phones(detector,rgb,roi,holder) if usable else []
+        hand_context(self.hands,rgb,boxes)
         r = dict(aspect=w/h,face=None,ear=[None,None],mar=None,head=None,gaze=None,
                  phones=boxes,scene=usable,reason='scene')
         if not usable:

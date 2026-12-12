@@ -26,7 +26,7 @@
 <p>Кадры обрабатываются на этом компьютере. Микрофон не используется.</p>
 </section>
 <div id="results" hidden>
-<div class="viewbar"><span id="method"></span><span class="spacer"></span><button id="sound" hidden aria-pressed="false">Звук выключен</button><button id="focus" aria-pressed="false">Режим водителя</button></div>
+<div class="viewbar"><span id="method"></span><span class="spacer"></span><button id="report" hidden>Отчёт</button><button id="remember" hidden>Сохранить профиль</button><button id="sound" hidden aria-pressed="false">Звук выключен</button><button id="focus" aria-pressed="false">Режим водителя</button></div>
 <div class="grid">
 <section class="card viewer">
 <div class="cardtop"><h2 id="name">Кадр</h2><span class="spacer"></span><span id="frame"></span></div>
@@ -52,6 +52,8 @@
 <label>Порог отвода взгляда, с<input type="number" step=".1" min=".2" max="10" required id="limit" value="2"></label>
 <label>Короткий возврат до, с<input type="number" step=".01" min="0" max="1" required id="bridge" value="0"></label>
 <p>При нуле каждый возврат завершает отвод. При объединении время взгляда вперёд исключается.</p>
+<label>Модель телефона<select id="model"><option value="n">YOLO11n</option></select></label>
+<p id="modelHint">Примеры используют сохранённые результаты YOLO11n.</p>
 <label>Уверенность детектора телефона<input type="number" step=".01" min=".25" max="1" required id="confidence" value="0.25"></label>
 <label>Область водителя<select id="roi"><option value="">Весь кадр</option><option value="0,0,0.65,1">Слева</option><option value="0.35,0,1,1">Справа</option></select></label>
 <label>Держатель телефона<input id="holder" placeholder="Например 0.1,0.6,0.3,1"></label>
@@ -68,5 +70,8 @@
 <dialog id="camdlg"><h2>Выбор камеры</h2><p>Подключите телефон как веб-камеру в Windows или выберите обычную камеру. Разрешите браузеру доступ к видео. Микрофон не используется.</p>
 <video id="check" muted playsinline autoplay></video>
 <select id="devices" aria-label="Источник видеосигнала"></select>
+<label>Калибровка<select id="profiles"><option value="">Пройти заново</option></select></label>
+<button id="forget" hidden>Удалить профиль</button>
 <p id="hint"></p><div class="actions"><button class="cancel">Закрыть</button><button class="primary" id="start" disabled>Начать анализ</button></div></dialog>
+<dialog id="reportdlg"><div id="printout"></div><div class="actions"><button class="cancel">Закрыть</button><button id="print" class="primary">Печать / PDF</button></div></dialog>
 <script src="/ui/app.js"></script></body></html>

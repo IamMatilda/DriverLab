@@ -17,7 +17,10 @@ except (ImportError, OSError):
         raise
     sys.path.remove(str(ACCELERATOR))
     import onnxruntime as ort
+PHONE_MODELS = {'n':'yolo11n.onnx', 's':'yolo11s_640.onnx', 'm':'yolo11m_640.onnx'}
 WEIGHTS = {
+    'yolo11s_640.onnx': '20a6bd8ba7c291e688a48233e35584284bff04decdd077193e5f60d2b7dd6f39',
+    'yolo11m_640.onnx': '559addb423c62f9c449aeb08e0ec4ffc23b43a0f50d0b3275108acdd6e00c893',
     'gaze.safetensors': '75405bdc01f7086b3887280fe50c28a14bc62463a53fa749781e4a3cf98eca0e',
     'yolo11n.onnx': '7d8fd1717d9d5bbab6986cd134afb620649c7a394303d55b1e09fc00804cc5c1'
 }
@@ -45,7 +48,13 @@ def session(blob):
     return ort.InferenceSession(blob, sess_options=opts, providers=['CPUExecutionProvider'])
 
 
-def gaze_network():
+def phone_network(size):
+    return session(weights(PHONE_MODELS[size]))
+
+
+def gaze_network(size=224):
+    if size not in (224,448):
+        raise ValueError('Ожидается размер 224 или 448.')
     from onnx import helper as h, numpy_helper, TensorProto, checker
     from safetensors.numpy import load
     tensors = load(weights('gaze.safetensors'))
@@ -85,7 +94,7 @@ def gaze_network():
     for axis in ['yaw', 'pitch']:
         y = op('Gemm', x, *params('fc_'+axis+'_gaze', 'weight bias'), transB=1)
         outputs.append(h.make_tensor_value_info(op('Softmax', y, axis=1), TensorProto.FLOAT, [1,90]))
-    image = h.make_tensor_value_info('rgb', TensorProto.FLOAT, [1,3,224,224])
+    image = h.make_tensor_value_info('rgb', TensorProto.FLOAT, [1,3,size,size])
     graph = h.make_graph(nodes, 'L2CS-Gaze360', [image], outputs, initializer=initializers)
     model = h.make_model(graph, opset_imports=[h.make_opsetid('', 17)])
     checker.check_model(model)
@@ -93,4 +102,4 @@ def gaze_network():
 
 
 def load_models():
-    return gaze_network(), session(weights('yolo11n.onnx'))
+    return gaze_network(), phone_network('n')
