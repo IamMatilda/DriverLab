@@ -1,0 +1,702 @@
+[
+ {
+  "id": "s01",
+  "uid": "E01",
+  "window": [
+   71,
+   357
+  ],
+  "exclude": false,
+  "notes": "glare at 99,248",
+  "local": [
+   [
+    19,
+    101
+   ],
+   [
+    143,
+    249
+   ]
+  ],
+  "intervals": [
+   [
+    0.644267,
+    3.6889
+   ],
+   [
+    5.0976,
+    9.071989
+   ]
+  ]
+ },
+ {
+  "id": "s02",
+  "uid": "E12",
+  "window": [
+   32,
+   176
+  ],
+  "exclude": false,
+  "notes": "shallow onset and reflections. End movement truncated",
+  "local": [
+   [
+    19,
+    113
+   ]
+  ],
+  "intervals": [
+   [
+    0.632456,
+    3.775778
+   ]
+  ]
+ },
+ {
+  "id": "s03",
+  "uid": "E06",
+  "window": [
+   119,
+   297
+  ],
+  "exclude": false,
+  "notes": "down-left, brief side turns",
+  "local": [
+   [
+    14,
+    34
+   ],
+   [
+    48,
+    131
+   ],
+   [
+    149,
+    168
+   ]
+  ],
+  "intervals": [
+   [
+    0.555933,
+    1.3556
+   ],
+   [
+    1.919933,
+    5.247678
+   ],
+   [
+    5.974933,
+    6.735578
+   ]
+  ]
+ },
+ {
+  "id": "s04",
+  "uid": "E08",
+  "window": [
+   43,
+   576
+  ],
+  "exclude": false,
+  "notes": "brief looks to the side between descents",
+  "local": [
+   [
+    34,
+    93
+   ],
+   [
+    109,
+    135
+   ],
+   [
+    155,
+    264
+   ],
+   [
+    299,
+    312
+   ],
+   [
+    328,
+    356
+   ],
+   [
+    376,
+    437
+   ],
+   [
+    451,
+    508
+   ]
+  ],
+  "intervals": [
+   [
+    1.137178,
+    3.107478
+   ],
+   [
+    3.641567,
+    4.5142
+   ],
+   [
+    5.1807,
+    8.8293
+   ],
+   [
+    9.994856,
+    10.426356
+   ],
+   [
+    10.962222,
+    11.898489
+   ],
+   [
+    12.568433,
+    14.5995
+   ],
+   [
+    15.0768,
+    16.971367
+   ]
+  ]
+ },
+ {
+  "id": "d01",
+  "uid": "4307",
+  "window": [
+   240,
+   1600
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d02",
+  "uid": "1267",
+  "window": [
+   200,
+   1270
+  ],
+  "exclude": false,
+  "notes": "sideways in shadow, not clearly down",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d03",
+  "uid": "3379a",
+  "window": [
+   503,
+   1120
+  ],
+  "exclude": false,
+  "notes": "partial opening fragment, turn ends long look",
+  "local": [
+   [
+    23,
+    598
+   ]
+  ],
+  "intervals": [
+   [
+    0.834664,
+    21.701263
+   ]
+  ]
+ },
+ {
+  "id": "d04",
+  "uid": "4126",
+  "window": [
+   165,
+   1615
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d05",
+  "uid": "4238",
+  "window": [
+   270,
+   1602
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d06",
+  "uid": "4316",
+  "window": [
+   258,
+   1625
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d07",
+  "uid": "447",
+  "window": [
+   170,
+   630
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d08",
+  "uid": "3830",
+  "window": [
+   520,
+   1260
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d09",
+  "uid": "1228",
+  "window": [
+   962,
+   1312
+  ],
+  "exclude": false,
+  "notes": "brief returns around 132,216,300",
+  "local": [
+   [
+    45,
+    130
+   ],
+   [
+    143,
+    215
+   ],
+   [
+    228,
+    294
+   ],
+   [
+    311,
+    330
+   ]
+  ],
+  "intervals": [
+   [
+    1.529156,
+    4.417562
+   ],
+   [
+    4.859318,
+    7.305967
+   ],
+   [
+    7.747723,
+    9.990485
+   ],
+   [
+    10.568166,
+    11.21381
+   ]
+  ]
+ },
+ {
+  "id": "d10",
+  "uid": "788b",
+  "window": [
+   220,
+   1615
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d11",
+  "uid": "4123",
+  "window": [
+   254,
+   1664
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d12",
+  "uid": "3180a",
+  "window": [
+   0,
+   492
+  ],
+  "exclude": false,
+  "notes": "shallow until 130",
+  "local": [
+   [
+    53,
+    443
+   ]
+  ],
+  "intervals": [
+   [
+    1.775188,
+    14.837889
+   ]
+  ]
+ },
+ {
+  "id": "d13",
+  "uid": "3180b",
+  "window": [
+   600,
+   886
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [
+   [
+    76,
+    274
+   ]
+  ],
+  "intervals": [
+   [
+    2.656414,
+    9.577071
+   ]
+  ]
+ },
+ {
+  "id": "d14",
+  "uid": "204",
+  "window": [
+   441,
+   1595
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d15",
+  "uid": "1228a",
+  "window": [
+   380,
+   1624
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d16",
+  "uid": "884",
+  "window": [
+   165,
+   1645
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d17",
+  "uid": "632",
+  "window": [
+   380,
+   905
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d18",
+  "uid": "3975a",
+  "window": [
+   357,
+   1698
+  ],
+  "exclude": false,
+  "notes": "brief returns at 450,852. Start of first descent uncertain",
+  "local": [
+   [
+    84,
+    449
+   ],
+   [
+    461,
+    851
+   ],
+   [
+    862,
+    1300
+   ]
+  ],
+  "intervals": [
+   [
+    2.816901,
+    15.057009
+   ],
+   [
+    15.459423,
+    28.537894
+   ],
+   [
+    28.906774,
+    43.594903
+   ]
+  ]
+ },
+ {
+  "id": "d19",
+  "uid": "2697",
+  "window": [
+   1270,
+   1434
+  ],
+  "exclude": false,
+  "notes": "brief return near 54",
+  "local": [
+   [
+    5,
+    49
+   ],
+   [
+    59,
+    142
+   ]
+  ],
+  "intervals": [
+   [
+    0.169446,
+    1.660567
+   ],
+   [
+    1.999458,
+    4.812254
+   ]
+  ]
+ },
+ {
+  "id": "d20",
+  "uid": "3137",
+  "window": [
+   645,
+   919
+  ],
+  "exclude": false,
+  "notes": "return near 240. Last movement cut off",
+  "local": [
+   [
+    28,
+    239
+   ]
+  ],
+  "intervals": [
+   [
+    0.943269,
+    8.051476
+   ]
+  ]
+ },
+ {
+  "id": "d21",
+  "uid": "4035",
+  "window": [
+   265,
+   990
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d22",
+  "uid": "4159",
+  "window": [
+   340,
+   1602
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d23",
+  "uid": "3180a",
+  "window": [
+   598,
+   851
+  ],
+  "exclude": false,
+  "notes": "start near boundary",
+  "local": [
+   [
+    3,
+    224
+   ]
+  ],
+  "intervals": [
+   [
+    0.100482,
+    7.50268
+   ]
+  ]
+ },
+ {
+  "id": "d24",
+  "uid": "4229",
+  "window": [
+   380,
+   1650
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d25",
+  "uid": "797",
+  "window": [
+   475,
+   1675
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d26",
+  "uid": "4235",
+  "window": [
+   135,
+   1560
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d27",
+  "uid": "4412",
+  "window": [
+   430,
+   1550
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d28",
+  "uid": "617b",
+  "window": [
+   382,
+   643
+  ],
+  "exclude": true,
+  "notes": "eyelids obscured or closed, direction unclear. Exclude entire window",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d29",
+  "uid": "82",
+  "window": [
+   986,
+   1330
+  ],
+  "exclude": false,
+  "notes": "overexposure",
+  "local": [
+   [
+    34,
+    250
+   ]
+  ],
+  "intervals": [
+   [
+    1.171485,
+    8.613858
+   ]
+  ]
+ },
+ {
+  "id": "d30",
+  "uid": "2763b",
+  "window": [
+   570,
+   1645
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ },
+ {
+  "id": "d31",
+  "uid": "2763a",
+  "window": [
+   1195,
+   1625
+  ],
+  "exclude": false,
+  "notes": "phone by ear, shallow down, low confidence",
+  "local": [
+   [
+    83,
+    266
+   ],
+   [
+    302,
+    309
+   ]
+  ],
+  "intervals": [
+   [
+    2.821786,
+    9.043313
+   ],
+   [
+    10.26722,
+    10.505202
+   ]
+  ]
+ },
+ {
+  "id": "d32",
+  "uid": "335",
+  "window": [
+   510,
+   1120
+  ],
+  "exclude": false,
+  "notes": "",
+  "local": [],
+  "intervals": []
+ }
+]
