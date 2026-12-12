@@ -40,6 +40,15 @@
 <div class="eventread"><small>Время отвода · Б</small><span id="elapsed"></span><div class="meter"><div id="fill"></div></div><p id="target"></p></div>
 </section>
 </div>
+<section class="card eye-chart" aria-labelledby="eye-chart-title">
+<div class="cardtop"><h2 id="eye-chart-title">Доля времени с закрытыми глазами</h2><span class="spacer"></span><span class="eye-chart-value" id="eye-chart-value">—</span></div>
+<p class="eye-chart-caption">За последние 30 с. Для расчёта нужно не менее 18 с пригодных измерений.</p>
+<div class="eye-chart-plot"><canvas id="eye-chart" aria-label="Доля времени с закрытыми глазами и предупреждения по времени"></canvas>
+<output class="eye-chart-hint" id="eye-chart-hint" hidden></output></div>
+<ul class="eye-chart-key" aria-label="Обозначения">
+<li><i></i>Длительность события</li><li class="eye-chart-warning"><i></i>Момент предупреждения</li>
+</ul>
+</section>
 <section class="card timeline"><div class="cardtop"><h2>Временная шкала</h2><span class="spacer"></span><div class="key"><i></i>Признак <i></i>Пропуск</div></div>
 <div class="tracks"><div class="labels"><div>А · По голове</div><div>Б · По взгляду и голове</div><div>Телефон в зоне водителя</div><div>Сомкнутые веки</div><div>Открытый рот</div></div><canvas id="timeline" aria-label="Пять рядов наблюдений"></canvas></div>
 <p id="calibration"></p></section>

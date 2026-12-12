@@ -69,6 +69,13 @@ $('history').onclick=()=>{drawHistory();$('records').showModal()};
 $('clearHistory').onclick=()=>{if(confirm('Удалить все сводки в этом браузере?')){localStorage.removeItem(key);drawHistory()}};
 const profileKey='driverlab.calibration.v1';
 let device='',finishedAt;
+const eyeChart=$('eye-chart');
+const eyeChartKinds={
+ eyes:{lane:0,label:'Глаза',warning:'Длительное закрытие глаз'},
+ mouth:{lane:1,label:'Зевок',warning:'Возможный зевок'},
+ B:{lane:2,label:'Взгляд',warning:'Отвод взгляда'}
+};
+let eyeChartView,eyeChartRequest;
 function profiles(){
  try{
   const list=JSON.parse(localStorage.getItem(profileKey));
@@ -164,7 +171,7 @@ function pause(){clearTimeout(player);player=0;$('play').textContent='▶'}
 function reset(kind,title){
  $('welcome').hidden=true;$('results').hidden=false;
  pause();closeVideo();notice();rows=[];events=[];meta={};refs={};pos=0;prevImage=null;
- options={...saved};mode=kind;played.clear();$('report').hidden=true;$('remember').hidden=true;$('remember').textContent='Сохранить профиль';
+ options={...saved};mode=kind;finishedAt=null;played.clear();$('report').hidden=true;$('remember').hidden=true;$('remember').textContent='Сохранить профиль';
  if(mode==='demo')options.model='n';$('sound').hidden=kind!=='camera';$('brief').textContent='Подготовка…';
  $('method').textContent=options.enhanced?'Сглаживание и проверка телефона':'Базовый режим';
  state(true,'Подготовка…');
@@ -174,7 +181,7 @@ function reset(kind,title){
  $('name').textContent=title;$('subtitle').textContent=title;
  $('calibration').textContent='';$('gauges').replaceChildren();$('flag').hidden=true;
  $('frame').textContent='';$('clock').textContent='';$('elapsed').textContent='';$('target').textContent='';$('speed').textContent='';$('fill').style.width='0';
- $('seek').value=0;$('seek').max=0;surface(boxes);surface(timeline);renderLog();
+ $('seek').value=0;$('seek').max=0;surface(boxes);surface(timeline);surface(eyeChart);eyeChartView=null;$('eye-chart-value').textContent='—';hideEyeChartHint();renderLog();
 }
 function surface(canvas){
  const dpr=window.devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;
@@ -208,6 +215,10 @@ function chart(){
   first=rows.length-1;
   while(first>0&&rows[first-1].t>=rows.at(-1).t-60)first--;
  }
+ if(!eyeChartRequest)eyeChartRequest=requestAnimationFrame(()=>{
+  eyeChartRequest=null;
+  drawEyeChart();
+ });
  const left=rows[first].t,dt=rows.length>first+1?(rows.at(-1).t-left)/(rows.length-first-1):.04;
  const x=t=>(t-left)/(rows.at(-1).t+dt-left)*w;
  ctx.fillStyle='#efeff1';for(let j=0;j<5;j++)ctx.fillRect(0,j*24+5,w,14);
@@ -221,6 +232,138 @@ function chart(){
  });
  ctx.fillStyle='#e4752f';ctx.fillRect(Math.min(w-2,x(rows[pos].t)),0,2,h);
 }
+function drawEyeChart(){
+ if(!rows.length||document.body.classList.contains('focus'))return;
+ const {ctx,w,h}=surface(eyeChart);
+ const left=52,right=w-9,top=10,bottom=h-87;
+ const recording=mode!=='camera';
+ if(right<=left)return;
+ const last=rows.at(-1);
+ const firstTime=recording?rows[0].t:Math.max(rows[0].t,last.t-60);
+ const lastTime=Math.max(last.t,firstTime+.1);
+ const span=lastTime-firstTime,plotWidth=right-left;
+ const x=t=>left+((t-firstTime)/span)*plotWidth;
+ const y=d=>bottom-d*(bottom-top);
+ const laneY=lane=>bottom+15+17*lane;
+ const d=rows[pos].d;
+ $('eye-chart-value').textContent=d==null?'—':fmt(100*d,1)+' %';
+ $('eye-chart-value').title=d==null?'Недостаточно измерений':'Доля на выбранном кадре';
+ eyeChart.classList.toggle('scrubbable',recording&&!working);
+ eyeChartView={left,right,firstTime,lastTime,markers:[]};
+
+ ctx.font='12px Segoe UI';
+ ctx.textBaseline='middle';
+ ctx.fillStyle='#5f6168';
+ ctx.textAlign='right';
+ for(const value of [0,.25,.5,.75,1]){
+  const py=y(value);
+  ctx.fillText(Math.round(value*100)+'%',left-7,py);
+  ctx.fillStyle='#e6e6e8';
+  ctx.fillRect(left,py,plotWidth,1);
+  ctx.fillStyle='#5f6168';
+ }
+ for(const {lane,label} of Object.values(eyeChartKinds)){
+  const py=laneY(lane);
+  ctx.fillText(label,left-7,py);
+  ctx.fillStyle='#f0f0f2';
+  ctx.fillRect(left,py-4,plotWidth,8);
+  ctx.fillStyle='#5f6168';
+ }
+ const interval=span/Math.max(1,Math.floor(plotWidth/75));
+ const unit=10**Math.floor(Math.log10(interval));
+ const step=unit*([1,2,5,10].find(v=>v*unit>=interval));
+ ctx.textAlign='center';
+ for(let i=Math.ceil(firstTime/step);i*step<=lastTime;i++){
+  const t=i*step,px=x(t);
+  const tick=fmt(t,step<1?Math.ceil(-Math.log10(step)):0)+' с';
+  const half=ctx.measureText(tick).width/2;
+  ctx.fillText(tick,Math.min(w-half,px),h-7);
+ }
+
+ ctx.save();
+ ctx.beginPath();
+ ctx.rect(left,0,plotWidth,h-19);
+ ctx.clip();
+ ctx.lineWidth=2;
+ ctx.strokeStyle='#393a3e';
+ ctx.fillStyle=ctx.strokeStyle;
+ ctx.beginPath();
+ let previous,hasData=false;
+ const start=rowAt(firstTime);
+ for(let i=Math.max(0,start-1);i<rows.length;i++){
+  const r=rows[i];
+  if(r.d==null){previous=null;continue}
+  if(r.t>=firstTime)hasData=true;
+  const px=x(r.t),py=y(r.d);
+  if(previous&&r.t-previous.t<=.5)ctx.lineTo(px,py);
+  else{
+   ctx.moveTo(px,py);
+   ctx.fillRect(px-1,py-1,2,2);
+  }
+  previous=r;
+ }
+ ctx.stroke();
+
+ const selectedTime=rows[pos].t;
+ ctx.fillStyle='#a1a1aa';
+ ctx.fillRect(Math.min(right-1,x(selectedTime)),top,1,bottom-top);
+ if(!hasData){
+  ctx.fillStyle='#5f6168';
+  ctx.fillText('Недостаточно измерений',(left+right)/2,(top+bottom)/2);
+ }
+ const current=finishedAt?[]:Object.values(last.active);
+ for(const event of events.concat(current)){
+  const track=eyeChartKinds[event.kind];
+  if(!track||event.alert==null)continue;
+  const py=laneY(track.lane);
+  const end=event.end??last.t;
+  if(event.kind!=='B'&&end>=firstTime){
+   ctx.fillStyle='#686973';
+   ctx.fillRect(x(Math.max(firstTime,event.start)),py-3,Math.max(1,x(end)-x(Math.max(firstTime,event.start))),6);
+  }
+  if(event.alert<firstTime||event.alert>lastTime)continue;
+  const px=Math.min(right-4,Math.max(left+4,x(event.alert)));
+  ctx.fillStyle='#a34a10';
+  ctx.beginPath();
+  ctx.moveTo(px,py-6);ctx.lineTo(px-4,py+4);ctx.lineTo(px+4,py+4);
+  ctx.fill();
+  eyeChartView.markers.push({x:px,y:py,t:event.alert,label:track.warning});
+ }
+ ctx.restore();
+}
+function rowAt(t){
+ let lo=0,hi=rows.length-1;
+ while(lo<hi){
+  const mid=(lo+hi)>>1;
+  if(rows[mid].t<t)lo=mid+1;else hi=mid;
+ }
+ return lo;
+}
+function eyeMarker(event){
+ let nearest,best=8;
+ for(const marker of eyeChartView?.markers??[]){
+  const distance=Math.hypot(event.offsetX-marker.x,event.offsetY-marker.y);
+  if(distance<best){nearest=marker;best=distance}
+ }
+ return nearest;
+}
+function hideEyeChartHint(){$('eye-chart-hint').hidden=true}
+eyeChart.onpointerleave=hideEyeChartHint;
+eyeChart.onpointermove=event=>{
+ const marker=eyeMarker(event);
+ if(!marker)return hideEyeChartHint();
+ const hint=$('eye-chart-hint');
+ hint.textContent=marker.label+' · '+stamp(marker.t);
+ hint.hidden=false;
+};
+eyeChart.onclick=event=>{
+ if(working||mode==='camera'||!eyeChartView||!rows.length)return;
+ const {left,right,firstTime,lastTime}=eyeChartView;
+ const fraction=Math.min(1,Math.max(0,(event.offsetX-left)/(right-left)));
+ const t=eyeMarker(event)?.t??(firstTime+fraction*(lastTime-firstTime));
+ pause();
+ show(rowAt(t));
+};
 function cameraProgress(r){
  const p=r.progress;
  const panel=document.querySelector('.eventread');
@@ -302,7 +445,7 @@ function receive(r){
  if(r.error)throw Error(r.error);
  if(r.meta){meta=r.meta;if(meta.refs)refs=meta.refs;$('name').textContent=meta.name||$('name').textContent;return}
  events.push(...r.events);
- if(r.done){renderLog();archive();finishedAt=new Date();$('report').hidden=!rows.some(x=>!x.cal);return}
+ if(r.done){renderLog();archive();finishedAt=new Date();chart();$('report').hidden=!rows.some(x=>!x.cal);return}
  if(r.refs)refs=r.refs;
  if(mode==='camera'&&r.progress&&!r.progress.stage&&device)$('remember').hidden=false;
  rows.push(r);
