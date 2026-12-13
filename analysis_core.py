@@ -348,7 +348,16 @@ class Track:
 
 
 class Engine:
-    def __init__(self,ref=None,limit=2.,bridge=0.,enhanced=True,*,adaptive=True,guarded=True):
+    def __init__(self,ref=None,limit=2.,bridge=0.,enhanced=True,*,adaptive=True,guarded=True,eye_mode='legacy'):
+        from eye_state import EyeDecision, MODES
+        if eye_mode not in MODES:
+            raise ValueError('Неизвестный метод оценки состояния глаз.')
+        self.eye_mode=eye_mode
+        if eye_mode=='context':
+            from context_eyes import ContextEyes
+            self.eye_decision=ContextEyes(None)
+        else:
+            self.eye_decision=EyeDecision() if eye_mode!='legacy' else None
         self.gaze_guard=ForwardGaze() if guarded else None
         self.adaptive=enhanced and adaptive
         self.enhanced=enhanced
@@ -382,7 +391,14 @@ class Engine:
             closed+=duration*value
         fraction=closed/valid if valid>=18 else None
         base=self.ref['forward']['m'][4:] if 'forward' in self.ref else [.30,.30]
-        if None in r['ear'] or min(base)<.1:
+        details={}
+        if self.eye_decision:
+            if self.eye_mode=='context':
+                self.eye_decision.ref=self.ref.get('forward')
+            choices=self.eye_decision.update(r)
+            self.eyes=choices[self.eye_mode]
+            details=dict(eye_states=choices,eye_mode=self.eye_mode,eye_base=self.eye_decision.base)
+        elif None in r['ear'] or min(base)<.1:
             self.eyes=None
         else:
             norm=[a/b for a,b in zip(r['ear'],base)]
@@ -431,7 +447,7 @@ class Engine:
             if e: events.append(e)
         active={k:tr.describe(tr.active) for k,tr in self.tracks.items() if tr.active}
         return dict(a=za,b=zb,raw_a=raw_a,raw_b=raw_b,confirmed=phone,eye=self.eyes,mouth=self.mouth,d=fraction,valid=valid,
-                    phone=bool(phone),view=view,below=below,active=active,events=events)
+                    phone=bool(phone),view=view,below=below,active=active,events=events,**details)
 
     def finish(self):
         if self.last is None: return []

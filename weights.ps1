@@ -1,6 +1,8 @@
 param([switch]$Extra)
 $ErrorActionPreference='Stop'
 $app=$PSScriptRoot
+& "$app/.venv/Scripts/python.exe" -X utf8 "$app/fetch_eye_model.py"
+if ($LASTEXITCODE -ne 0) { throw "Could not verify the eye model." }
 New-Item -ItemType Directory -Force -Path "$app/models" | Out-Null
 $ProgressPreference='SilentlyContinue'
 function Get-ModelSha256([string]$Path) {

@@ -19,6 +19,7 @@ except (ImportError, OSError):
     import onnxruntime as ort
 PHONE_MODELS = {'n':'yolo11n.onnx', 's':'yolo11s_640.onnx', 'm':'yolo11m_640.onnx'}
 WEIGHTS = {
+    'open_closed_eye.onnx': '4daa100034482525a26c9afb9297c16580a531189e66e3d2b2ac7d32becfd593',
     'yolo11s_640.onnx': '20a6bd8ba7c291e688a48233e35584284bff04decdd077193e5f60d2b7dd6f39',
     'yolo11m_640.onnx': '559addb423c62f9c449aeb08e0ec4ffc23b43a0f50d0b3275108acdd6e00c893',
     'gaze.safetensors': '75405bdc01f7086b3887280fe50c28a14bc62463a53fa749781e4a3cf98eca0e',
@@ -50,6 +51,14 @@ def session(blob):
 
 def phone_network(size):
     return session(weights(PHONE_MODELS[size]))
+
+
+def eye_network():
+    # Single tiny 32x32 crop per call. Avoid GPU transfers and spinning.
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+    return ort.InferenceSession(weights('open_closed_eye.onnx'), sess_options=opts,
+                                providers=['CPUExecutionProvider'])
 
 
 def gaze_network(size=224):

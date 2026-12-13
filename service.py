@@ -28,7 +28,10 @@ DEMOS={'4376':[(278,287),(287,339)],'492':[(920,980)],'4132':[]}
 @asynccontextmanager
 async def lifespan(app):
     app.state.detector=Vision(load_models())
+    app.state.eye_vision=None
     yield
+    if app.state.eye_vision is not None:
+        app.state.eye_vision.close()
     app.state.detector.close()
 
 
@@ -74,10 +77,11 @@ def crop_config(raw):
 def detectors():
     installed=[k for k,name in PHONE_MODELS.items() if (ROOT/'models'/name).is_file()]
     default='s' if 's' in installed and app.state.detector.provider=='DirectML' else 'n'
-    return dict(models=installed,default=default)
+    return dict(models=installed,default=default,eyes=(ROOT/'models/open_closed_eye.onnx').is_file(),
+                context=True)
 
 
-def observe(rgb,i,t,roi,holder,model='n'):
+def observe(rgb,i,t,roi,holder,model='n',eye_mode='legacy'):
     with lock:
         network=app.state.detector.detector(model)
         active=app.state.detector.provider
@@ -85,6 +89,14 @@ def observe(rgb,i,t,roi,holder,model='n'):
             active='DirectML + CPU'
         started=time.perf_counter()
         row=app.state.detector.measure(rgb,roi,holder,model)
+        if eye_mode!='legacy':
+            if app.state.eye_vision is None:
+                from eye_vision import EyeVision
+                try:
+                    app.state.eye_vision=EyeVision()
+                except (OSError,ValueError) as exc:
+                    raise ValueError('Для оценки глаз запустите setup.cmd или выберите исходный EAR.') from exc
+            row.update(app.state.eye_vision.measure(rgb,roi))
         return dict(i=i,t=t,provider=active,model=model,ms=round(1000*(time.perf_counter()-started),2),**row)
 
 
@@ -188,8 +200,8 @@ def validated_profile(refs):
 
 
 class Stream:
-    def __init__(self, limit, bridge, down=False, *, live=False, extended=False, enhanced=True, profile=None):
-        self.engine = Engine({}, limit, bridge, enhanced)
+    def __init__(self, limit, bridge, down=False, *, live=False, extended=False, enhanced=True, profile=None, eye_mode='legacy'):
+        self.engine = Engine({}, limit, bridge, enhanced,eye_mode=eye_mode)
         self.sequence = list(POSES) if extended and live else (['forward','down'] if down else ['forward'])
         self.settle_until = 0.
         self.stage = 'forward'
@@ -216,6 +228,8 @@ class Stream:
             return result
 
         state = self.stage
+        if self.engine.eye_decision and state=='forward':
+            self.engine.eye_decision.update(r,warming=True)
         usable = features(r) is not None
         # A camera may produce fewer than five samples in two seconds.
         # Keep collecting valid observations without extending file windows.
@@ -242,6 +256,9 @@ class Stream:
                 elif state=='down':
                     self.note = 'Вторую позу определить не удалось. Использована калибровка только вперёд. '+str(exc)
                     self.stage = None
+                elif self.engine.eye_decision:
+                    self.note = 'Взгляд не откалиброван. Анализ век продолжается отдельно. '+str(exc)
+                    self.stage = None
                 else:
                     raise ValueError('Проверьте первые две секунды записи. '+str(exc)) from exc
             else:
@@ -264,9 +281,9 @@ class Stream:
         return result
 
 
-def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True,model='n'):
-    stream=Stream(limit,bridge,down,enhanced=enhanced)
+def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True,model='n',eye_mode='legacy'):
     with tmp, av.open(tmp,mode='r',options={'protocol_whitelist':'pipe','format_whitelist':'mov,matroska,webm,avi'}) as video:
+        stream=Stream(limit,bridge,down,enhanced=enhanced,eye_mode=eye_mode)
         if not video.streams.video: raise ValueError('В файле нет видеодорожки.')
         track=video.streams.video[0]
         if max(track.width,track.height)>4096:raise ValueError('Разрешение выше 4096 пикселей.')
@@ -282,7 +299,7 @@ def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True,m
             rgb=frame.to_ndarray(format='rgb24')
             rotation=frame.rotation%360
             if rotation:rgb=np.ascontiguousarray(np.rot90(rgb,rotation//90))
-            obs=observe(rgb,i,t,roi,holder,model)
+            obs=observe(rgb,i,t,roi,holder,model,eye_mode)
             obs['phones']=[p for p in obs['phones'] if p['score']>=confidence]
             r=stream.process(obs)
             if i%10==0:r['jpg']=preview(rgb)
@@ -293,7 +310,7 @@ def analyze_file(tmp,limit,bridge,roi,holder,down,confidence=.25,enhanced=True,m
 
 @app.post('/file')
 async def upload(request:Request,limit:float=Query(2,ge=.2,le=10),bridge:float=Query(0,ge=0,le=1),confidence:float=Query(.25,ge=.25,le=1),
-                 roi:str='',holder:str='',down:bool=False,enhanced:bool=True,model:str='n'):
+                 roi:str='',holder:str='',down:bool=False,enhanced:bool=True,model:str='n',eye_mode:str='legacy'):
     if request.headers.get('content-type')!='application/octet-stream':raise HTTPException(415)
     tmp=tempfile.SpooledTemporaryFile(max_size=12*1024**2)
     try:
@@ -301,7 +318,7 @@ async def upload(request:Request,limit:float=Query(2,ge=.2,le=10),bridge:float=Q
             if tmp.tell()+len(part)>1024**3: raise HTTPException(413,'Выберите файл меньше 1 ГБ.')
             tmp.write(part)
         tmp.seek(0)
-        iterator=analyze_file(tmp,limit,bridge,crop_config(roi),crop_config(holder) if holder else None,down,confidence,enhanced,model)
+        iterator=analyze_file(tmp,limit,bridge,crop_config(roi),crop_config(holder) if holder else None,down,confidence,enhanced,model,eye_mode)
         return StreamingResponse(protect(iterator),media_type='application/x-ndjson')
     except BaseException:
         tmp.close()
@@ -322,7 +339,8 @@ async def camera(ws:WebSocket):
         if not .25<=confidence<=1:raise ValueError('Некорректная уверенность')
         roi=crop_config(opts['roi'])
         holder=crop_config(opts['holder']) if opts['holder'] else None
-        stream=Stream(limit,bridge,opts['down'],live=True,extended=bool(opts.get('extended')),enhanced=bool(opts.get('enhanced',True)),profile=opts.get('profile'))
+        eye_mode=opts.get('eye_mode','legacy')
+        stream=Stream(limit,bridge,opts['down'],live=True,extended=bool(opts.get('extended')),enhanced=bool(opts.get('enhanced',True)),profile=opts.get('profile'),eye_mode=eye_mode)
         i=0
         ts=-1
         while True:
@@ -335,7 +353,7 @@ async def camera(ws:WebSocket):
             ts=t
             bgr=cv2.imdecode(np.frombuffer(buf[8:],np.uint8),cv2.IMREAD_COLOR)
             if bgr is None: raise ValueError('Нет кадра камеры')
-            row=await asyncio.to_thread(observe,cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB),i,t,roi,holder,opts.get('model','n'))
+            row=await asyncio.to_thread(observe,cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB),i,t,roi,holder,opts.get('model','n'),eye_mode)
             row['phones']=[p for p in row['phones'] if p['score']>=confidence]
             await ws.send_json(stream.process(row))
             i+=1

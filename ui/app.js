@@ -47,7 +47,7 @@ function archive(){
  if(!valid.length)return;
  const known=valid.filter(r=>r.b!=null&&r.b!=='side');
  const n=known.filter(r=>['down','panel'].includes(r.b)).length;
- const summary={at:Date.now(),mode,enhanced:options.enhanced,seconds:valid.at(-1).t-valid[0].t,
+ const summary={at:Date.now(),mode,eye_mode:options.eye_mode,enhanced:options.enhanced,seconds:valid.at(-1).t-valid[0].t,
    frames:valid.length,known:known.length,down:n,phone:valid.filter(r=>r.phone).length,
    alerts:events.filter(e=>e.kind!=='A'&&e.alert!=null).length};
  try{localStorage.setItem(key,JSON.stringify([summary,...historyList()].slice(0,20)))}catch{notice('Не удалось сохранить сводку в браузере.')}
@@ -58,7 +58,7 @@ function drawHistory(){
  $('clearHistory').disabled=!list.length;
  for(const r of list){
   const el=document.createElement('article');
-  el.textContent=new Date(r.at).toLocaleString('ru-RU')+' · '+(r.mode==='camera'?'Камера':'Файл')+' · '+fmt(r.seconds,1)+' с';
+  el.textContent=new Date(r.at).toLocaleString('ru-RU')+' · '+(r.mode==='camera'?'Камера':'Файл')+' · '+fmt(r.seconds,1)+' с · '+eyeNames[r.eye_mode||'legacy'];
   const sub=document.createElement('small'),bar=document.createElement('div'),fill=document.createElement('div');
   const percent=r.known?100*r.down/r.known:0;
   sub.textContent=(r.enhanced?'С фильтрами':'Базовый режим')+' · Предупреждений '+r.alerts+' · Телефон в '+r.phone+' из '+r.frames+' кадров · Вниз '+(r.known?fmt(percent,1)+'% ('+r.down+' из '+r.known+')':'нет оценки');
@@ -124,6 +124,22 @@ $('report').onclick=()=>{
  add('p',stamp(observations.at(-1).t-observations[0].t)+' без калибровки · '+observations.length+' кадров · YOLO11'+observations[0].model+' · '+observations[0].provider);
  add('p',(options.enhanced?'С фильтрами':'Базовый режим')+' · Порог отвода '+fmt(options.limit,1)+' с · Уверенность от '+fmt(options.confidence)+' · Опорных поз '+Object.keys(refs).length);
  if(meta.calibrationNote)add('p',meta.calibrationNote);
+ add('p','Состояние глаз · '+eyeNames[options.eye_mode]);
+ if(options.eye_mode!=='legacy'){
+  const methods=['ear','cnn','hybrid'];
+  if(options.eye_mode==='context')methods.push('context');
+  for(const k of methods){
+   const valid=observations.filter(r=>r.eye_states?.[k]!=null);
+   add('p',eyeNames[k]+' — закрыты на '+valid.filter(r=>r.eye_states[k]).length+
+    ' кадрах, открыты на '+valid.filter(r=>!r.eye_states[k]).length+
+    ', без оценки '+(observations.length-valid.length)+'.');
+  }
+  if(options.eye_mode==='context'){
+   const disputed=observations.filter(r=>r.eye_states?.ear===true&&r.eye_states.context===null);
+   add('p','Спорные закрытия при взгляде или наклоне вниз · '+disputed.length+' кадров без оценки.');
+  }
+  add('small','График и предупреждения относятся к выбранному методу. В CSV его результат записан в столбце «глаза_закрыты». Пустое поле означает, что оценки нет.');
+ }
  add('h3','Доступность измерений');
  const chart=(title,n,total)=>{
   add('p',title+' · '+n+' из '+total+(total?' ('+fmt(n*100/total,1)+'%)':' · нет оценки'));
@@ -144,11 +160,23 @@ $('report').onclick=()=>{
  $('reportdlg').showModal()
 };
 $('print').onclick=()=>window.print();
+const eyeNames={legacy:'Исходный EAR',ear:'Уточнённый EAR',cnn:'Нейросеть',hybrid:'EAR и нейросеть',context:'EAR с учётом взгляда'};
+$('eyeMode').onchange=()=>{$('contextHint').hidden=$('eyeMode').value!=='context'};
+function eyeText(v){return v==null?'Нет оценки':v?'Закрыты':'Открыты'}
 async function listModels(){
  try{
   const response=await fetch('/detectors');
   if(!response.ok)return;
-  const {models,default:preferred}=await response.json();
+  const {models,default:preferred,eyes,context}=await response.json();
+  const extra=$('eyeMode').querySelector('[value="context"]');
+  if(!context)extra?.remove();
+  else if(extra)extra.disabled=!eyes;
+  if(eyes&&!$('settings').open&&(!mode||mode==='demo')){
+   $('eyeMode').value=saved.eye_mode='ear';
+  }else if(!eyes){
+   for(const option of $('eyeMode').options)option.disabled=option.value!=='legacy';
+   $('eyeHint').textContent='Для дополнительных режимов запустите setup.cmd и перезапустите приложение.';
+  }
   const select=$('model');
   for(const name of models)if(name!=='n')select.add(new Option('YOLO11'+name,name));
   if(!mode&&!$('settings').open){select.value=preferred;saved.model=preferred}
@@ -156,7 +184,7 @@ async function listModels(){
  }catch{}
 }
 function settings(){
- return {model:$('model').value,extended:$('extended').checked,enhanced:$('enhanced').checked,confidence:+$('confidence').value,limit:+$('limit').value,bridge:+$('bridge').value,roi:$('roi').value,holder:$('holder').value,down:$('down').value==='yes'};
+ return {eye_mode:$('eyeMode').value,model:$('model').value,extended:$('extended').checked,enhanced:$('enhanced').checked,confidence:+$('confidence').value,limit:+$('limit').value,bridge:+$('bridge').value,roi:$('roi').value,holder:$('holder').value,down:$('down').value==='yes'};
 }
 let saved=settings();
 function notice(text=''){$('notice').textContent=text;$('notice').hidden=!text}
@@ -172,7 +200,8 @@ function reset(kind,title){
  $('welcome').hidden=true;$('results').hidden=false;
  pause();closeVideo();notice();rows=[];events=[];meta={};refs={};pos=0;prevImage=null;
  options={...saved};mode=kind;finishedAt=null;played.clear();$('report').hidden=true;$('remember').hidden=true;$('remember').textContent='Сохранить профиль';
- if(mode==='demo')options.model='n';$('sound').hidden=kind!=='camera';$('brief').textContent='Подготовка…';
+ if(mode==='demo'){options.model='n';options.eye_mode='legacy'}
+ $('sound').hidden=kind!=='camera';$('brief').textContent='Подготовка…';
  $('method').textContent=options.enhanced?'Сглаживание и проверка телефона':'Базовый режим';
  state(true,'Подготовка…');
  if(objectURL)URL.revokeObjectURL(objectURL);
@@ -414,7 +443,13 @@ function show(index){
  metric('Поворот головы',deg(r.head?.[0]),'Взгляд '+deg(r.gaze?.[0]));
  let phone=(r.confirmed||[]).find(p=>p.area==='driver');
  metric('Телефон',r.cal||r.view===false?'Нет оценки':phone?'Обнаружен':'Не найден',phone?'Уверенность '+fmt(phone.score):'В области водителя',phone?'warn':'');
- metric('Глаза',r.eye==null?'Нет оценки':r.eye?'Закрыты':'Открыты','EAR '+r.ear.map(v=>fmt(v)).join(' / '));
+ const eyeMethod=r.eye_mode||options.eye_mode;
+ const disputed=eyeMethod==='context'&&r.eye_states?.ear===true&&r.eye===null;
+ const eyeInfo=disputed?'Спорное закрытие при взгляде или наклоне вниз':r.eye_states ? (eyeMethod!=='cnn'&&!r.eye_base?'Калибровка век · смотрите вперёд':
+   (eyeMethod==='ear'?'EAR '+r.lid_ear.map(v=>fmt(v)).join(' / '):
+   'Оценка закрытия · '+r.p_closed.map(v=>v==null?'—':Math.round(v*100)+' %').join(' / '))) :
+   'EAR '+r.ear.map(v=>fmt(v)).join(' / ');
+ metric(eyeMethod==='legacy'?'Глаза':'Глаза · '+eyeNames[eyeMethod],eyeText(r.eye),eyeInfo);
  metric('Рот',r.mouth==null?'Нет оценки':r.mouth?'Открыт':'Закрыт','MAR '+fmt(r.mar));
  $('elapsed').textContent=fmt(active?.observed||0)+' / '+fmt(options.limit,1)+' с';
  $('fill').style.width=Math.min(100,(active?.observed||0)*100/options.limit)+'%';
@@ -501,7 +536,7 @@ function save(kind){
  if(!rows.length)return;
  let body;
  if(kind==='json')body=JSON.stringify({name:$('name').textContent,mode,options,refs,events,rows:rows.map(({jpg,...r})=>r)},null,1);
- else body='\ufeff'+[['кадр','время_с','A','Б','поворот','наклон','взгляд_X','взгляд_Y','EAR_1','EAR_2','MAR','глаза_закрыты','рот_открыт','телефон','видимость_области','q','D30','обработка_мс','пропуск','калибровка','А_до_сглаживания','Б_до_сглаживания','рамки_до_проверки','режим','модель'],...rows.map(r=>[r.i,r.t,r.a,r.b,r.head?.[0],r.head?.[1],r.gaze?.[0],r.gaze?.[1],...r.ear,r.mar,r.eye,r.mouth,r.phone,r.view,r.active.B?.q,r.d,r.ms,r.reason,r.cal,r.raw_a,r.raw_b,r.phones.length,r.provider,r.model])].map(a=>a.map(x=>typeof x==='number'?String(x).replace('.',','):x).join(';')).join('\r\n');
+ else body='\ufeff'+[['кадр','время_с','A','Б','поворот','наклон','взгляд_X','взгляд_Y','EAR_1','EAR_2','MAR','глаза_закрыты','рот_открыт','телефон','видимость_области','q','D30','обработка_мс','пропуск','калибровка','А_до_сглаживания','Б_до_сглаживания','рамки_до_проверки','режим','модель','метод_век','EAR_уточн_1','EAR_уточн_2','оценка_закрытия_1','оценка_закрытия_2','закрыты_EAR','закрыты_сеть','закрыты_вместе'],...rows.map(r=>[r.i,r.t,r.a,r.b,r.head?.[0],r.head?.[1],r.gaze?.[0],r.gaze?.[1],...r.ear,r.mar,r.eye,r.mouth,r.phone,r.view,r.active.B?.q,r.d,r.ms,r.reason,r.cal,r.raw_a,r.raw_b,r.phones.length,r.provider,r.model,options.eye_mode,...(r.lid_ear||[null,null]),...(r.p_closed||[null,null]),r.eye_states?.ear,r.eye_states?.cnn,r.eye_states?.hybrid])].map(a=>a.map(x=>typeof x==='number'?String(x).replace('.',','):x).join(';')).join('\r\n');
  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([body],{type:'application/'+kind}));link.download='DriverLab-'+Date.now()+'.'+kind;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 $('save').onclick=()=>save('csv');$('json').onclick=()=>save('json');
@@ -516,7 +551,7 @@ $('play').onclick=()=>{if(player)return pause();if(!rows.length)return;
 timeline.onclick=e=>{if(!working&&mode!=='camera'&&rows.length){pause();const t=rows[0].t+e.offsetX/timeline.clientWidth*(rows.at(-1).t-rows[0].t);show(rows.findIndex(r=>r.t>=t))}};
 still.onload=movie.onloadedmetadata=()=>overlay(rows[pos]);
 window.onresize=()=>{if(mode!=='camera'||stream)overlay(rows[pos]);chart()};
-$('prefs').onclick=()=>{$('model').value=saved.model;$('extended').checked=saved.extended;$('enhanced').checked=saved.enhanced;$('confidence').value=saved.confidence;$('limit').value=saved.limit;$('bridge').value=saved.bridge;$('roi').value=saved.roi;$('holder').value=saved.holder;$('down').value=saved.down?'yes':'no';$('settings').showModal()};
+$('prefs').onclick=()=>{$('eyeMode').value=saved.eye_mode;$('eyeMode').onchange();$('model').value=saved.model;$('extended').checked=saved.extended;$('enhanced').checked=saved.enhanced;$('confidence').value=saved.confidence;$('limit').value=saved.limit;$('bridge').value=saved.bridge;$('roi').value=saved.roi;$('holder').value=saved.holder;$('down').value=saved.down?'yes':'no';$('settings').showModal()};
 $('form').onsubmit=e=>{e.preventDefault();const p=settings();if(p.holder){const v=p.holder.split(',').map(Number);if(v.length!==4||!v.every(x=>x>=0&&x<=1)||v[2]-v[0]<.03||v[3]-v[1]<.03)return alert('Укажите четыре координаты от 0 до 1 в порядке слева направо, сверху вниз.')}saved=p;$('settings').close()};
 document.querySelectorAll('.cancel').forEach(el=>el.onclick=()=>el.closest('dialog').close());
 

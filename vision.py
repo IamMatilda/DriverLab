@@ -84,7 +84,7 @@ def visible(img, p):
     return bool(patch.std()>6 and (patch>246).mean()<.5 and (patch<6).mean()<.75)
 
 
-def create_mesh(hands=False):
+def create_mesh(hands=False, *, refined=False):
     # The Windows native library cannot open non-ASCII resource filenames.
     import os
     from mediapipe.python import solution_base
@@ -98,7 +98,7 @@ def create_mesh(hands=False):
         if hands:
             return mp.solutions.hands.Hands(static_image_mode=True, max_num_hands=2, model_complexity=1, min_detection_confidence=.45)
         return mp.solutions.face_mesh.FaceMesh(static_image_mode=True, max_num_faces=3,
-                                               min_detection_confidence=.5)
+                                               min_detection_confidence=.5, refine_landmarks=refined)
     finally:
         solution_base.__file__ = original
 
